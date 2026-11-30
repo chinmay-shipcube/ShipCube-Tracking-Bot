@@ -40,7 +40,6 @@
     carrierMap: "dhl ecommerce = dhlglobalmail\ndhl express = dhl\ndhl = dhlglobalmail\nother = auto",
     // Carrier guess from the tracking-number prefix (used when the Carrier column is empty / missing). "prefix = Track123 code" per line.
     prefixMap: "TBA = Amazon Shipping + Amazon MCF",
-    notify: true,
     theme: "auto",
     // "USPS only" runs: which numbers belong on usps.com. carrier = number prefixes (comma separated, 1-8 = digits 1 to 8)
     uspsFilter: "usps = 9\nusps modem = 9\nendicia = 9\nshippo usps = 9\namazon shipping api v2 = TBA\ndhl ecommerce = 1-8\nuniuni = U\nups = 1Z",
@@ -444,7 +443,6 @@
         <label style="margin-top:3px;font-size:12px" data-a="ubudrow" title="usps.com lookups per day on this PC. When it is reached, usps.com stops for the day and those USPS rows stay empty for an “Only blank” run tomorrow. 0 = no limit.">usps.com limit: <input data-a="ubudget" type="number" min="0" step="500" style="width:70px;padding:1px 4px;font-size:12px"> lookups per day (0 = no limit)</label>
         <label style="margin-top:3px;font-size:12px" data-a="upacerow" title="How long each USPS tab waits between two usps.com pages. Slower = usps.com blocks far less, so long runs finish. If usps.com still shows its blank page, the bot rests 2, 10, 20, then 30 min and carries on by itself.">usps.com speed: <select data-a="upace" style="padding:1px 4px;font-size:12px"><option value="normal">Fast · 4 tabs · 15-45 s between pages (blocks sooner)</option><option value="slow">Balanced · 2 tabs · 1-2 min between pages (recommended)</option><option value="steady">Careful · 1 tab · 2.5-5 min between pages (all-day runs)</option></select></label>
         <label style="margin-top:3px;font-size:12px" title="A short random pause (3-10 s) after each batch, and the bot slows down by itself when Track123 shows a security check"><input type="checkbox" data-a="gentle"> Gentle pace (random pauses + auto slow-down)</label>
-        <label style="margin-top:3px;font-size:12px" title="A Windows notification with the result when a run finishes (how many were done, in what time)"><input type="checkbox" data-a="notif"> Notify me when a run finishes</label>
         <div class="row" style="margin-top:10px">
           <button class="p" data-a="start">▶ Start</button><button data-a="pause" title="Pause: the tabs finish the batch they are on (it is written), then wait. ▶ Resume carries on.">⏸ Pause</button><button data-a="stop">■ Stop</button>
           <button data-a="restart" title="Forget the unfinished run and start again from the From row">↺ From the start</button>
@@ -524,7 +522,6 @@
     $('[data-a="cfirst"]').onchange = async (e) => { cfg.carrierFirst = e.target.checked; await saveCfg(); await bg({ type: "resetRun" }); };
     $('[data-a="ownwin"]').onchange = async (e) => { cfg.ownWindow = e.target.checked; await saveCfg(); };
     $('[data-a="gentle"]').onchange = async (e) => { cfg.gentle = e.target.checked; await saveCfg(); };
-    $('[data-a="notif"]').onchange = async (e) => { cfg.notify = e.target.checked; await saveCfg(); };
     // "USPS tab 2" / "Tab 3" in the tab lines: open that tab. On mouse DOWN - the lines are redrawn every second,
     // so a normal click (down + up on the same element) was often lost.
     panel.addEventListener("mousedown", (e) => {
@@ -620,7 +617,7 @@
     $('[data-a="rev"]').classList.toggle("on", rev);
     $('[data-a="dir"]').textContent = describeRange();
     $('[data-a="ownwin"]').checked = cfg.ownWindow !== false; $('[data-a="ownwin"]').disabled = run;
-$('[data-a="notif"]').checked = cfg.notify !== false; $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
+$('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     $('[data-a="umode"]').value = uspsMode(); $('[data-a="utabs"]').value = String(cfg.uspsTabs || 1);
     $('[data-a="upace"]').value = cfg.uspsPace || "slow"; $('[data-a="upace"]').disabled = run || uspsMode() === "t123";
     $('[data-a="upacerow"]').style.display = cfg.sites === "track" || uspsMode() === "t123" ? "none" : "";
@@ -729,7 +726,7 @@ $('[data-a="notif"]').checked = cfg.notify !== false; $('[data-a="gentle"]').che
       .map(([a, c]) => [a.trim().toUpperCase(), c.trim()]).filter(([a, c]) => a && c);
     const couriers = cfg.useCarrier === false || job.canResume || cfg.sites === "usps" ? [] : await courierList();
     const only = cfg.onlyNF && !cfg.onlyBNF ? ["not found"] : [];
-    const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, notify: cfg.notify !== false, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
+    const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };
