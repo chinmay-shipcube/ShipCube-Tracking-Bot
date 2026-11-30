@@ -477,10 +477,11 @@ function checkFinish() {
   chrome.storage.local.set({ [PROB_KEY]: { at: Date.now(), sheet: S.sheetName || "", list: probs } }).catch(() => {});
   if (probs.length) log(`⚠ ${probs.length} problem shipment(s) - Exception / Failed attempt / Expired / no movement for ${STUCK_DAYS}+ days. See “Problem shipments” in the panel.`, "warn");
   const secs = Math.max(1, Math.round((Date.now() - S.startedAt) / 1000));
-  if (S.scheduled) notify("Scheduled tracking run finished", `${S.totals.checked} checked · ${S.totals.delivered} delivered · ${probs.length} problem shipment(s)${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}`);
   const dur = secs >= 3600 ? `${Math.floor(secs / 3600)} h ${Math.round((secs % 3600) / 60)} min` : secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
   const T = S.totals, perMin = Math.round(T.checked / secs * 60);
   S.doneText = `Did ${T.checked} in ${dur} (${perMin}/min)`;
+  if (S.notify !== false || S.scheduled) notify(S.scheduled ? "Scheduled tracking run finished" : "ShipCube Tracking Bot - run finished",
+    `${S.sheetName ? S.sheetName + " · " : ""}Did ${T.checked} in ${dur} · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found${probs.length ? ` · ${probs.length} problem shipment(s)` : ""}${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}`);
   log(`✓ Finished - did ${T.checked} tracking numbers in ${dur} (${perMin} per minute) · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}${S.othersDid ? ` · ${S.othersDid} already done by another PC` : ""}.`, "ok");
   lightPages([]);
   closeWorkers();
@@ -835,7 +836,7 @@ async function startRun(m, sender) {
     if (m.fresh > 0) S.req = Object.assign({}, S.req, { base: Object.assign({}, S.req.base, { ensureChecked: true }) });
     S.sheetName = m.sheetName || ""; S.sheetId = m.sheetId || ""; S.rangeText = m.rangeText || "";
     S.running = true; S.startedAt = Date.now(); S.note = "";
-    S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
+    S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false; S.notify = m.notify !== false;
     save(true);
     log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
     const r = await readRange(m);
@@ -894,6 +895,13 @@ async function startRun(m, sender) {
     const only = m.sites === "track" ? (x) => !usRow(x) : m.sites === "usps" ? usRow : null;
     S.ufilter = parseUspsFilter(m.uspsFilter || UF_DEFAULT); S.ugated = 0;
     if (!S.ufilter.length) S.ufilter = parseUspsFilter(UF_DEFAULT);
+    // 3-pass routine: 1) Track123 auto-detect (USPS rows get tracked here too) · 2) Track123 "Several carriers" - USPS rows are
+    // skipped, they have nothing to gain there · 3) USPS only on usps.com. So a carrier-first Track123 run leaves USPS rows out.
+    if (first && m.sites === "track") {
+      let n = 0;
+      for (let i = list.length - 1; i >= 0; i--) { if (!notUsps(list[i].car, list[i].tn)) { list.splice(i, 1); n++; } }
+      if (n) log(`Several carriers: ${n} USPS row${n > 1 ? "s" : ""} skipped (carrier usps / usps modem / endicia / shippo usps, or a 9… number with no carrier) - they are done by Track123 auto-detect and by the USPS only run.`);
+    }
     if (m.sites === "usps") {       // USPS only: numbers of other carriers (TBA, UPS, UniUni, DHL…) are never searched on usps.com
       const fr = S.ufilter, skipped = {};
       if (fr.length) {

@@ -40,6 +40,7 @@
     carrierMap: "dhl ecommerce = dhlglobalmail\ndhl express = dhl\ndhl = dhlglobalmail\nother = auto",
     // Carrier guess from the tracking-number prefix (used when the Carrier column is empty / missing). "prefix = Track123 code" per line.
     prefixMap: "TBA = Amazon Shipping + Amazon MCF",
+    notify: true,
     theme: "auto",
     // "USPS only" runs: which numbers belong on usps.com. carrier = number prefixes (comma separated, 1-8 = digits 1 to 8)
     uspsFilter: "usps = 9\nusps modem = 9\nendicia = 9\nshippo usps = 9\namazon shipping api v2 = TBA\ndhl ecommerce = 1-8\nuniuni = U\nups = 1Z",
@@ -108,7 +109,42 @@
   }
   const savedSheets = () => (cfg.sheets || []).map((x, i) => Object.assign({ i }, x, parseLink(x.link))).filter((x) => x.sheetId);
   // the sheet chosen in the panel's "Sheet" box: "page" = the Google Sheet open in this tab, or a saved sheet (0, 1, ...)
+  // the tab (sub-sheet) picked in the panel wins over the open tab - only for the sheet it was picked on
   function chosenSheet() {
+    const r = chosenSheet0();
+    if (cfg.subTab && r.sheetId && cfg.subTabFor === r.sheetId) return Object.assign({}, r, { gid: String(cfg.subTab), sheetName: (r.sheetName ? r.sheetName + " › " : "") + (cfg.subTabName || "tab") });
+    return r;
+  }
+  let tabList = [], tabListFor = "", tabsBusy = false, tabsFailAt = 0, tabsHinted = false;
+  async function loadTabs(force) {
+    const base = chosenSheet0();
+    if (!base.sheetId || tabsBusy) return;
+    if (!force && tabListFor === base.sheetId && tabList.length) return;
+    if (!force && Date.now() - tabsFailAt < 60000) return;
+    tabsBusy = true;
+    try {
+      const r = await sheet("tabs", {}, base);
+      if (r && r.ok && Array.isArray(r.tabs)) { tabList = r.tabs; tabListFor = base.sheetId; tabsFailAt = 0; }
+      else {
+        tabsFailAt = Date.now();
+        if (/unknown action/i.test((r && r.error) || "") && !tabsHinted) { tabsHinted = true; log("The Tab list needs the sheet script v16 - paste Tracking_Sheet_Script.gs.txt into Apps Script and deploy a new version (Deploy > Manage deployments > edit > New version).", "warn"); }
+      }
+    } finally { tabsBusy = false; }
+    paintTabs();
+  }
+  function paintTabs() {
+    const sel = panel && $('[data-a="tabpick"]');
+    if (!sel || document.activeElement === sel) return;
+    const base = chosenSheet0(), mine = tabListFor === base.sheetId ? tabList : [];
+    const have = cfg.subTab && cfg.subTabFor === base.sheetId ? String(cfg.subTab) : "";
+    const opts = [["", "Auto (the open tab)"]].concat(mine.map((t) => [String(t.gid), t.name]));
+    if (have && !opts.some((o) => o[0] === have)) opts.push([have, cfg.subTabName || "tab " + have]);
+    const sig = JSON.stringify(opts) + have;
+    if (sel.dataset.sig !== sig) { sel.innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(""); sel.dataset.sig = sig; }
+    sel.value = have;
+    sel.disabled = !!job.running;
+  }
+  function chosenSheet0() {
     const sel = cfg.sheetSel;
     const list = savedSheets();
     if (sel !== "page" && sel !== undefined && sel !== null && sel !== "") {
@@ -386,6 +422,7 @@
         </div>
         <div class="muted" data-a="modehint" style="font-size:11.5px;margin-top:4px"></div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sheet</span><select data-a="sheetsel" style="flex:1;min-width:0" title="Which Google Sheet the bot works on. Add your sheets in ⚙ Settings > Google Sheet."></select></div>
+        <div class="row" style="margin-top:6px;gap:6px"><span class="lbl" style="margin:0">Tab</span><select data-a="tabpick" style="flex:1;min-width:0" title="Which tab (sub-sheet) of the Google Sheet the bot works on. Auto = the tab you have open."><option value="">Auto (the open tab)</option></select><button data-a="tabrefresh" title="Reload the list of tabs" style="padding:4px 8px">↻</button></div>
         <div class="file" data-a="file"></div>
         <div class="lbl" style="margin-top:10px">Sheet rows to check <span style="text-transform:none;font-weight:400">(row numbers on the left of the sheet, not Sr.no)</span></div>
         <div class="row range" style="margin-top:4px">
@@ -401,13 +438,13 @@
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sites</span>
           <div class="seg" title="Both = one run does Track123 and usps.com together. To run two at once (e.g. in a second Chrome profile or on another PC), give one run 'Track123 only' and the other 'USPS only' - they never touch the same rows.">
             <button data-site="">Both</button><button data-site="track">Track123 only</button><button data-site="usps">USPS only</button></div></div>
-        <div class="hint" style="margin-top:6px">Finished rows (<span data-a="skiplist">Delivered, Expired</span>) are skipped automatically.</div>
         <label style="margin-top:3px;font-size:12px" title="The bot's Track123 / USPS tabs open in a separate Chrome window, so you can keep working in yours (other sheets, your own Track123 tabs). Minimise it if you like - just don't close it while the bot runs."><input type="checkbox" data-a="ownwin"> Bot tabs in their own window (keep working in yours)</label>
         <label style="margin-top:3px;font-size:12px" title="Off (fast): every number is auto-detected in row order; the ones Track123 can't find are checked again with the carrier from your Carrier column at the end. On: the sheet is done carrier by carrier, each with its carrier chosen (slower)."><input type="checkbox" data-a="cfirst"> Several carriers: choose the carrier first (slower)</label>
         <label style="margin-top:3px;font-size:12px" data-a="uspsrow" title="USPS rows (Carrier USPS, shippo__usps, usps_modern, endicia). Track123 first: they are tracked on Track123 with the others; only the ones Track123 can't find (no status / Not found) go to usps.com, 35 per page - fewer usps.com pages, so usps.com blocks far less. The number of USPS tabs comes from “usps.com speed” below.">USPS rows: <select data-a="umode" style="padding:1px 4px;font-size:12px"><option value="t123first">Track123 first, rest on usps.com</option><option value="site">usps.com only</option><option value="t123">Track123 only</option></select><select data-a="utabs" style="display:none"><option value="1">1 tab</option><option value="2">2 tabs</option><option value="3">3 tabs</option><option value="4">4 tabs</option><option value="5">5 tabs</option><option value="6">6 tabs</option></select></label>
         <label style="margin-top:3px;font-size:12px" data-a="ubudrow" title="usps.com lookups per day on this PC. When it is reached, usps.com stops for the day and those USPS rows stay empty for an “Only blank” run tomorrow. 0 = no limit.">usps.com limit: <input data-a="ubudget" type="number" min="0" step="500" style="width:70px;padding:1px 4px;font-size:12px"> lookups per day (0 = no limit)</label>
         <label style="margin-top:3px;font-size:12px" data-a="upacerow" title="How long each USPS tab waits between two usps.com pages. Slower = usps.com blocks far less, so long runs finish. If usps.com still shows its blank page, the bot rests 2, 10, 20, then 30 min and carries on by itself.">usps.com speed: <select data-a="upace" style="padding:1px 4px;font-size:12px"><option value="normal">Fast · 4 tabs · 15-45 s between pages (blocks sooner)</option><option value="slow">Balanced · 2 tabs · 1-2 min between pages (recommended)</option><option value="steady">Careful · 1 tab · 2.5-5 min between pages (all-day runs)</option></select></label>
         <label style="margin-top:3px;font-size:12px" title="A short random pause (3-10 s) after each batch, and the bot slows down by itself when Track123 shows a security check"><input type="checkbox" data-a="gentle"> Gentle pace (random pauses + auto slow-down)</label>
+        <label style="margin-top:3px;font-size:12px" title="A Windows notification with the result when a run finishes (how many were done, in what time)"><input type="checkbox" data-a="notif"> Notify me when a run finishes</label>
         <div class="row" style="margin-top:10px">
           <button class="p" data-a="start">▶ Start</button><button data-a="pause" title="Pause: the tabs finish the batch they are on (it is written), then wait. ▶ Resume carries on.">⏸ Pause</button><button data-a="stop">■ Stop</button>
           <button data-a="restart" title="Forget the unfinished run and start again from the From row">↺ From the start</button>
@@ -469,6 +506,13 @@
       await rangeChanged();
       log(`Range set from your selection: ${describeRange()}`);
     };
+    $('[data-a="tabpick"]').onchange = async (e) => {
+      const base = chosenSheet0(), opt = e.target.selectedOptions[0];
+      cfg.subTab = e.target.value; cfg.subTabFor = e.target.value ? base.sheetId : ""; cfg.subTabName = e.target.value && opt ? opt.textContent : "";
+      await saveCfg(); await bg({ type: "resetRun" }); render();
+      log(`Tab: ${e.target.value ? cfg.subTabName : "Auto (the open tab)"} - ${chosenSheet().sheetName || "sheet"}`);
+    };
+    $('[data-a="tabrefresh"]').onclick = async (e) => { e.target.textContent = "…"; await loadTabs(true); e.target.textContent = "↻"; };
     $('[data-a="sheetsel"]').onchange = async (e) => {
       cfg.sheetSel = e.target.value; await saveCfg(); await bg({ type: "resetRun" }); render();
       log(`Sheet: ${chosenSheet().sheetName || "this sheet"}`);
@@ -480,6 +524,7 @@
     $('[data-a="cfirst"]').onchange = async (e) => { cfg.carrierFirst = e.target.checked; await saveCfg(); await bg({ type: "resetRun" }); };
     $('[data-a="ownwin"]').onchange = async (e) => { cfg.ownWindow = e.target.checked; await saveCfg(); };
     $('[data-a="gentle"]').onchange = async (e) => { cfg.gentle = e.target.checked; await saveCfg(); };
+    $('[data-a="notif"]').onchange = async (e) => { cfg.notify = e.target.checked; await saveCfg(); };
     // "USPS tab 2" / "Tab 3" in the tab lines: open that tab. On mouse DOWN - the lines are redrawn every second,
     // so a normal click (down + up on the same element) was often lost.
     panel.addEventListener("mousedown", (e) => {
@@ -574,9 +619,8 @@
     fi.placeholder = rev ? "last row" : "first row"; ti.placeholder = "end";
     $('[data-a="rev"]').classList.toggle("on", rev);
     $('[data-a="dir"]').textContent = describeRange();
-    $('[data-a="skiplist"]').textContent = String(cfg.skip || "Delivered"); 
     $('[data-a="ownwin"]').checked = cfg.ownWindow !== false; $('[data-a="ownwin"]').disabled = run;
-$('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
+$('[data-a="notif"]').checked = cfg.notify !== false; $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     $('[data-a="umode"]').value = uspsMode(); $('[data-a="utabs"]').value = String(cfg.uspsTabs || 1);
     $('[data-a="upace"]').value = cfg.uspsPace || "slow"; $('[data-a="upace"]').disabled = run || uspsMode() === "t123";
     $('[data-a="upacerow"]').style.display = cfg.sites === "track" || uspsMode() === "t123" ? "none" : "";
@@ -591,6 +635,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="gentle"]').disabled = run;
     fi.disabled = ti.disabled = $('[data-a="rev"]').disabled = run;
     if ($('[data-a="usesel"]')) $('[data-a="usesel"]').disabled = run;
+    loadTabs(false); paintTabs();
     const ss = $('[data-a="sheetsel"]');
     if (ss && document.activeElement !== ss) {
       const opts = [];
@@ -684,7 +729,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       .map(([a, c]) => [a.trim().toUpperCase(), c.trim()]).filter(([a, c]) => a && c);
     const couriers = cfg.useCarrier === false || job.canResume || cfg.sites === "usps" ? [] : await courierList();
     const only = cfg.onlyNF && !cfg.onlyBNF ? ["not found"] : [];
-    const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
+    const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, notify: cfg.notify !== false, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };

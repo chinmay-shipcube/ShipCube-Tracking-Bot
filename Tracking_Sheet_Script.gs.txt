@@ -1,5 +1,6 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v15)
+ * ShipCube Tracking Bot -> Google Sheet   (v16)
+ * LAST UPDATED: 2026-11-28 18:49 IST (v16 - added the tab list for the bot's Tab dropdown)
  * Paste this whole file into your sheet: Extensions > Apps Script (replace everything), Save,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone) and copy the link.
  * Updating later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy (link stays the same).
@@ -132,6 +133,7 @@ function doPost(e) {
   if (lock && !lock.tryLock(25000)) return reply_({ ok: false, busy: true, error: 'The sheet is busy - try again' });   // never an HTML error page
   try {
     const ss = book_(data);
+    if (data.action === 'tabs') return reply_({ ok: true, file: ss.getName(), tabs: ss.getSheets().map(function (t) { return { name: t.getName(), gid: String(t.getSheetId()) }; }) });   // v16: the tabs (sub-sheets) of this spreadsheet
     const sh = sheet_(ss, data);
     if (!sh) return reply_({ ok: false, error: 'Tab "' + (data.tab || SHEET_NAME) + '" not found in "' + ss.getName() + '"' });
     const map = findColumns_(sh, data.cols);
@@ -142,7 +144,7 @@ function doPost(e) {
       const found = {};
       Object.keys(map.cols).forEach(function (f) { found[f] = colLetter_(map.cols[f]) + ' = ' + map.names[f]; });
       if (!map.cols.date && map.cols.status) found.date = colLetter_(sh.getLastColumn() + 1) + ' = Date (will be added)';
-      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 13 });
+      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 16 });
     }
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
