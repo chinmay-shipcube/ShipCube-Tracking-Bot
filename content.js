@@ -410,16 +410,92 @@
         #sctrk-bot.dark .probs .pl{background:#0F1B30;color:var(--ink);border-color:#78350F}
         #sctrk-bot.dark .alert{background:#3A2A08;border-color:#B45309;color:#FCD34D}
         #sctrk-bot.dark code{background:#15213A;color:#FDE68A;border-radius:4px;padding:0 3px}
+
+        /* ---- v2.46 look: cards, colour-coded buttons, progress ---- */
+        #sctrk-bot{--blue:#2563EB;--green:#16A34A;--red:#DC2626;--amber:#F59E0B;--violet:#7C3AED;--teal:#0D9488}
+        #sctrk-bot .sec{border:1px solid var(--line);border-radius:12px;padding:9px 11px;margin-top:9px;background:var(--soft)}
+        #sctrk-bot .sec-t{font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px;letter-spacing:.2px}
+        #sctrk-bot details.opt>summary{cursor:pointer;font-weight:700;font-size:12px;color:var(--navy);list-style:none;user-select:none}
+        #sctrk-bot details.opt>summary::-webkit-details-marker{display:none}
+        #sctrk-bot details.opt>summary::after{content:"▾";float:right;opacity:.6}
+        #sctrk-bot details.opt[open]>summary::after{content:"▴"}
+        #sctrk-bot details.opt[open]>summary{margin-bottom:4px}
+        #sctrk-bot .hd{background:linear-gradient(135deg,#011842,#0A2A5E)}
+        #sctrk-bot .pill{margin-left:auto;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:999px;background:#475569;color:#fff;white-space:nowrap}
+        #sctrk-bot .pill.run{background:var(--green);animation:sctrkPulse 1.6s ease-in-out infinite}
+        #sctrk-bot .pill.paused{background:var(--amber);color:#1F2937}
+        #sctrk-bot .pill.done{background:var(--blue)}
+        @keyframes sctrkPulse{50%{opacity:.65}}
+        #sctrk-bot .hd .gear{margin-left:8px;background:var(--gold);color:var(--navy);padding:3px 10px;border-radius:999px;font-size:12px}
+        #sctrk-bot .hd .gear:hover{background:var(--gold2)}
+        #sctrk-bot button{transition:background .15s,border-color .15s,transform .05s}
+        #sctrk-bot button:active:not(:disabled){transform:translateY(1px)}
+        #sctrk-bot input:focus,#sctrk-bot select:focus,#sctrk-bot textarea:focus{outline:2px solid #93C5FD;outline-offset:0}
+        #sctrk-bot .actions{display:flex;gap:6px}
+        #sctrk-bot .actions button{flex:1 1 auto;padding:8px 10px;font-size:13px;border-radius:10px}
+        #sctrk-bot .actions [data-a="start"]{flex:2 1 auto}
+        #sctrk-bot button[data-a="start"]{background:var(--green);color:#fff;border-color:var(--green)}
+        #sctrk-bot button[data-a="start"]:hover:not(:disabled){background:#15803D;border-color:#15803D}
+        #sctrk-bot button[data-a="pause"]{background:var(--amber);color:#1F2937;border-color:var(--amber)}
+        #sctrk-bot button[data-a="pause"]:hover:not(:disabled){background:#D97706;border-color:#D97706}
+        #sctrk-bot button[data-a="stop"]{background:var(--red);color:#fff;border-color:var(--red)}
+        #sctrk-bot button[data-a="stop"]:hover:not(:disabled){background:#B91C1C;border-color:#B91C1C}
+        #sctrk-bot button[data-a="restart"]{background:#DBEAFE;color:#1D4ED8;border-color:#BFDBFE}
+        #sctrk-bot button[data-a="restart"]:hover:not(:disabled){background:#BFDBFE}
+        #sctrk-bot.dark button[data-a="restart"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
+        #sctrk-bot button[data-a="uwbtn"]{background:var(--violet);color:#fff;border-color:var(--violet);width:100%;padding:8px}
+        #sctrk-bot button[data-a="uwbtn"]:hover:not(:disabled){background:#6D28D9;border-color:#6D28D9}
+        #sctrk-bot button[data-a="tabrefresh"],#sctrk-bot button[data-a="usesel"]{background:#DBEAFE;color:#1D4ED8;border-color:#BFDBFE}
+        #sctrk-bot.dark button[data-a="tabrefresh"],#sctrk-bot.dark button[data-a="usesel"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
+        #sctrk-bot button.rev{background:#E2E8F0;color:#334155}
+        #sctrk-bot.dark button.rev{background:#223152;color:#CBD5E1}
+        #sctrk-bot button.rev.on{background:var(--green);color:#fff;border-color:var(--green)}
+        #sctrk-bot .seg{background:#fff;border-radius:10px}
+        #sctrk-bot.dark .seg{background:#0F1B30}
+        #sctrk-bot .seg button{font-weight:600}
+        #sctrk-bot .seg button[data-what].on{background:var(--blue);color:#fff}
+        #sctrk-bot .seg button[data-site].on{background:var(--teal);color:#fff}
+        #sctrk-bot.dark .seg button[data-what].on{background:var(--blue);color:#fff}
+        #sctrk-bot.dark .seg button[data-site].on{background:var(--teal);color:#fff}
+        #sctrk-bot .seg button:not(.on):hover:not(:disabled){background:#EEF2FF}
+        #sctrk-bot.dark .seg button:not(.on):hover:not(:disabled){background:#1B2A4A}
+        #sctrk-bot .stats div{border-top:3px solid var(--blue);border-radius:10px;padding:7px 4px}
+        #sctrk-bot .stats .d{border-top-color:var(--green)}#sctrk-bot .stats .n{border-top-color:var(--amber)}#sctrk-bot .stats .f{border-top-color:var(--red)}
+        #sctrk-bot .stats b{font-size:17px}
+        #sctrk-bot .pbar{height:8px;background:var(--line);border-radius:999px;overflow:hidden;margin-top:6px}
+        #sctrk-bot .pbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--green));border-radius:999px;transition:width .5s}
+        #sctrk-bot .hd{gap:8px}
+        #sctrk-bot .hd .ttl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #sctrk-bot .hd .ttl small{display:block;overflow:hidden;text-overflow:ellipsis}
+        #sctrk-bot .pill{margin-left:0;font-size:11px;padding:2px 9px;flex:none}
+        #sctrk-bot .hd .gear{margin-left:0;flex:none;padding:3px 9px}
+        #sctrk-bot .hd .thm,#sctrk-bot .hd .x{margin-left:2px;flex:none}
+        #sctrk-bot.dark button[data-a="start"]{background:var(--green);color:#fff;border-color:var(--green)}
+        #sctrk-bot.dark button[data-a="start"]:hover:not(:disabled){background:#15803D;border-color:#15803D}
+        #sctrk-bot.dark button[data-a="pause"]{background:var(--amber);color:#1F2937;border-color:var(--amber)}
+        #sctrk-bot.dark button[data-a="stop"]{background:var(--red);color:#fff;border-color:var(--red)}
+        #sctrk-bot.dark button[data-a="uwbtn"]{background:var(--violet);color:#fff;border-color:var(--violet)}
+        #sctrk-bot.dark .sett button[data-s="save"]{background:var(--green);color:#fff;border-color:var(--green)}
+        #sctrk-bot details.opt label select{flex:1;min-width:0;max-width:100%}
+        #sctrk-bot details.opt label input[type=checkbox]{flex:none}
+        #sctrk-bot .sett button[data-s="save"]{background:var(--green);color:#fff;border-color:var(--green)}
+        #sctrk-bot .sett button[data-s="save"]:hover:not(:disabled){background:#15803D}
+        #sctrk-bot .sett button[data-s="test"]{background:#DBEAFE;color:#1D4ED8;border-color:#BFDBFE}
+        #sctrk-bot.dark .sett button[data-s="test"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
+        #sctrk-bot.dark .sec-t,#sctrk-bot.dark details.opt>summary{color:#DCE6FA}
+        #sctrk-bot.dark .sec{background:#111E36}
       </style>
       <div class="hd"><img alt="" src="${chrome.runtime.getURL("icon48.png")}"><div class="ttl">ShipCube Tracking Bot<small>v${VERSION} · ${SITE === "side" ? "Track123 → Google Sheet" : SITE === "sheet" ? "Sheet → Track123" : WORKER ? "Track123 tab " + WORKER : "Track123 → Sheet"}</small></div>
         <span class="gear" data-a="settings" title="Settings">⚙ Settings</span><span class="thm" data-a="theme" title="Theme">◐</span><span class="x" data-a="min" title="minimize">▁</span></div>
-      <div class="steps"><span class="st" data-step="pick">1 · Read sheet</span><span class="st" data-step="track">2 · Tabs tracking</span><span class="st" data-step="write">3 · Writing to sheet</span><span class="st" data-step="done">4 · Done</span></div>
+      <div class="steps"><span class="pill idle" data-a="pill">Ready</span><span class="st" data-step="pick">1 · Read sheet</span><span class="st" data-step="track">2 · Tabs tracking</span><span class="st" data-step="write">3 · Writing to sheet</span><span class="st" data-step="done">4 · Done</span></div>
       <div class="bd">
+        <div class="sec"><div class="sec-t">⚡ Speed</div>
         <div class="row" style="justify-content:space-between">
           <label title="How many Track123 tabs work at the same time. More tabs = faster, but Track123 shows its security check more often." style="font-size:12px">Track123 speed
             <select data-a="tabsel" style="font-weight:600"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="6">6×</option><option value="8">8×</option><option value="10">10×</option></select></label>
         </div>
-        <div class="muted" data-a="modehint" style="font-size:11.5px;margin-top:4px"></div>
+        <div class="muted" data-a="modehint" style="font-size:11.5px;margin-top:4px"></div></div>
+        <div class="sec"><div class="sec-t">📄 Sheet & rows</div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sheet</span><select data-a="sheetsel" style="flex:1;min-width:0" title="Which Google Sheet the bot works on. Add your sheets in ⚙ Settings > Google Sheet."></select></div>
         <div class="row" style="margin-top:6px;gap:6px"><span class="lbl" style="margin:0">Tab</span><select data-a="tabpick" style="flex:1;min-width:0" title="Which tab (sub-sheet) of the Google Sheet the bot works on. Auto = the tab you have open."><option value="">Auto (the open tab)</option></select><button data-a="tabrefresh" title="Reload the list of tabs" style="padding:4px 8px">↻</button></div>
         <div class="file" data-a="file"></div>
@@ -431,19 +507,24 @@
           ${SITE === "sheet" ? `<button data-a="usesel" title="Select rows in the sheet (e.g. click row 369, Shift+click row 869), then click this">Use selected rows</button>` : ""}
         </div>
         <div class="dir" data-a="dir" style="margin-top:4px"></div>
+        </div>
+        <div class="sec"><div class="sec-t">🔎 What to check</div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Check</span>
           <div class="seg" title="All rows, or a 'Not found run': only rows whose Status says Not found, tracked again with the carrier from the Carrier column">
             <button data-what="all">All rows</button><button data-what="blank" title="Only rows whose Status cell is empty - fills the gaps">Only blank</button><button data-what="nf">Only “Not found”</button><button data-what="bnf" title="Rows whose Status is empty OR says Not found - both in one run">Blank + Not found</button></div></div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sites</span>
           <div class="seg" title="Both = one run does Track123 and usps.com together. To run two at once (e.g. in a second Chrome profile or on another PC), give one run 'Track123 only' and the other 'USPS only' - they never touch the same rows.">
             <button data-site="">Both</button><button data-site="track">Track123 only</button><button data-site="usps">USPS only</button></div></div>
+        </div>
+        <details class="sec opt"><summary>🎛 More options</summary>
         <label style="margin-top:3px;font-size:12px" title="The bot's Track123 / USPS tabs open in a separate Chrome window, so you can keep working in yours (other sheets, your own Track123 tabs). Minimise it if you like - just don't close it while the bot runs."><input type="checkbox" data-a="ownwin"> Bot tabs in their own window (keep working in yours)</label>
         <label style="margin-top:3px;font-size:12px" title="Off (fast): every number is auto-detected in row order; the ones Track123 can't find are checked again with the carrier from your Carrier column at the end. On: the sheet is done carrier by carrier, each with its carrier chosen (slower)."><input type="checkbox" data-a="cfirst"> Several carriers: choose the carrier first (slower)</label>
         <label style="margin-top:3px;font-size:12px" data-a="uspsrow" title="USPS rows (Carrier USPS, shippo__usps, usps_modern, endicia). Track123 first: they are tracked on Track123 with the others; only the ones Track123 can't find (no status / Not found) go to usps.com, 35 per page - fewer usps.com pages, so usps.com blocks far less. The number of USPS tabs comes from “usps.com speed” below.">USPS rows: <select data-a="umode" style="padding:1px 4px;font-size:12px"><option value="t123first">Track123 first, rest on usps.com</option><option value="site">usps.com only</option><option value="t123">Track123 only</option></select><select data-a="utabs" style="display:none"><option value="1">1 tab</option><option value="2">2 tabs</option><option value="3">3 tabs</option><option value="4">4 tabs</option><option value="5">5 tabs</option><option value="6">6 tabs</option></select></label>
         <label style="margin-top:3px;font-size:12px" data-a="ubudrow" title="usps.com lookups per day on this PC. When it is reached, usps.com stops for the day and those USPS rows stay empty for an “Only blank” run tomorrow. 0 = no limit.">usps.com limit: <input data-a="ubudget" type="number" min="0" step="500" style="width:70px;padding:1px 4px;font-size:12px"> lookups per day (0 = no limit)</label>
         <label style="margin-top:3px;font-size:12px" data-a="upacerow" title="How long each USPS tab waits between two usps.com pages. Slower = usps.com blocks far less, so long runs finish. If usps.com still shows its blank page, the bot rests 2, 10, 20, then 30 min and carries on by itself.">usps.com speed: <select data-a="upace" style="padding:1px 4px;font-size:12px"><option value="normal">Fast · 4 tabs · 15-45 s between pages (blocks sooner)</option><option value="slow">Balanced · 2 tabs · 1-2 min between pages (recommended)</option><option value="steady">Careful · 1 tab · 2.5-5 min between pages (all-day runs)</option></select></label>
         <label style="margin-top:3px;font-size:12px" title="A short random pause (3-10 s) after each batch, and the bot slows down by itself when Track123 shows a security check"><input type="checkbox" data-a="gentle"> Gentle pace (random pauses + auto slow-down)</label>
-        <div class="row" style="margin-top:10px">
+        </details>
+        <div class="row actions" style="margin-top:12px">
           <button class="p" data-a="start">▶ Start</button><button data-a="pause" title="Pause: the tabs finish the batch they are on (it is written), then wait. ▶ Resume carries on.">⏸ Pause</button><button data-a="stop">■ Stop</button>
           <button data-a="restart" title="Forget the unfinished run and start again from the From row">↺ From the start</button>
         </div>
@@ -454,6 +535,7 @@
         <div data-a="alert" class="alert" style="display:none"></div>
         <div data-a="cd" class="cd" style="display:none"><span data-a="cdt"></span></div>
         <div class="cur" data-a="cur"></div>
+        <div class="pbar"><i data-a="pbar"></i></div>
         <div class="stats">
           <div><b data-a="sDone">0</b><span>checked</span></div>
           <div class="d"><b data-a="sDel">0</b><span>delivered</span></div>
@@ -670,6 +752,12 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
     else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
+    {
+      const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
+      if (pb) pb.style.width = (total ? Math.min(100, Math.round(done / total * 100)) : finished ? 100 : 0) + "%";
+      const pl = $('[data-a="pill"]');
+      if (pl) { const st = run ? (job.paused ? ["paused", "⏸ Paused"] : ["run", "● Running"]) : finished ? ["done", "✓ Finished"] : job.canResume ? ["paused", "■ Stopped"] : ["idle", "Ready"]; pl.className = "pill " + st[0]; pl.textContent = st[1]; }
+    }
     setStep("pick", total ? "done" : run ? "wait" : "");
     setStep("track", run && Object.values(job.wstate || {}).some((s) => s.state === "tracking") ? "wait" : done ? "done" : "");
     setStep("write", job.writing || job.pending ? "wait" : job.written ? "done" : "");
