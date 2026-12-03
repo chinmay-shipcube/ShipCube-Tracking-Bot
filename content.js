@@ -415,11 +415,11 @@
         #sctrk-bot{--blue:#2563EB;--green:#16A34A;--red:#DC2626;--amber:#F59E0B;--violet:#7C3AED;--teal:#0D9488}
         #sctrk-bot .sec{border:1px solid var(--line);border-radius:12px;padding:9px 11px;margin-top:9px;background:var(--soft)}
         #sctrk-bot .sec-t{font-weight:700;font-size:12px;color:var(--navy);margin-bottom:4px;letter-spacing:.2px}
-        #sctrk-bot details.opt>summary{cursor:pointer;font-weight:700;font-size:12px;color:var(--navy);list-style:none;user-select:none}
-        #sctrk-bot details.opt>summary::-webkit-details-marker{display:none}
-        #sctrk-bot details.opt>summary::after{content:"▾";float:right;opacity:.6}
-        #sctrk-bot details.opt[open]>summary::after{content:"▴"}
-        #sctrk-bot details.opt[open]>summary{margin-bottom:4px}
+        #sctrk-bot .opt>summary{cursor:pointer;font-weight:700;font-size:12px;color:var(--navy);list-style:none;user-select:none}
+        #sctrk-bot .opt>summary::-webkit-details-marker{display:none}
+        #sctrk-bot .opt>summary::after{content:"▾";float:right;opacity:.6}
+        #sctrk-bot .opt[open]>summary::after{content:"▴"}
+        #sctrk-bot .opt[open]>summary{margin-bottom:4px}
         #sctrk-bot .hd{background:linear-gradient(135deg,#011842,#0A2A5E)}
         #sctrk-bot .pill{margin-left:auto;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:999px;background:#475569;color:#fff;white-space:nowrap}
         #sctrk-bot .pill.run{background:var(--green);animation:sctrkPulse 1.6s ease-in-out infinite}
@@ -476,13 +476,13 @@
         #sctrk-bot.dark button[data-a="stop"]{background:var(--red);color:#fff;border-color:var(--red)}
         #sctrk-bot.dark button[data-a="uwbtn"]{background:var(--violet);color:#fff;border-color:var(--violet)}
         #sctrk-bot.dark .sett button[data-s="save"]{background:var(--green);color:#fff;border-color:var(--green)}
-        #sctrk-bot details.opt label select{flex:1;min-width:0;max-width:100%}
-        #sctrk-bot details.opt label input[type=checkbox]{flex:none}
+        #sctrk-bot .opt label select{flex:1;min-width:0;max-width:100%}
+        #sctrk-bot .opt label input[type=checkbox]{flex:none}
         #sctrk-bot .sett button[data-s="save"]{background:var(--green);color:#fff;border-color:var(--green)}
         #sctrk-bot .sett button[data-s="save"]:hover:not(:disabled){background:#15803D}
         #sctrk-bot .sett button[data-s="test"]{background:#DBEAFE;color:#1D4ED8;border-color:#BFDBFE}
         #sctrk-bot.dark .sett button[data-s="test"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
-        #sctrk-bot.dark .sec-t,#sctrk-bot.dark details.opt>summary{color:#DCE6FA}
+        #sctrk-bot.dark .sec-t,#sctrk-bot.dark .opt>summary{color:#DCE6FA}
         #sctrk-bot.dark .sec{background:#111E36}
       </style>
       <div class="hd"><img alt="" src="${chrome.runtime.getURL("icon48.png")}"><div class="ttl">ShipCube Tracking Bot<small>v${VERSION} · ${SITE === "side" ? "Track123 → Google Sheet" : SITE === "sheet" ? "Sheet → Track123" : WORKER ? "Track123 tab " + WORKER : "Track123 → Sheet"}</small></div>
@@ -516,14 +516,14 @@
           <div class="seg" title="Both = one run does Track123 and usps.com together. To run two at once (e.g. in a second Chrome profile or on another PC), give one run 'Track123 only' and the other 'USPS only' - they never touch the same rows.">
             <button data-site="">Both</button><button data-site="track">Track123 only</button><button data-site="usps">USPS only</button></div></div>
         </div>
-        <details class="sec opt"><summary>🎛 More options</summary>
+        <div class="sec opt">
         <label style="margin-top:3px;font-size:12px" title="The bot's Track123 / USPS tabs open in a separate Chrome window, so you can keep working in yours (other sheets, your own Track123 tabs). Minimise it if you like - just don't close it while the bot runs."><input type="checkbox" data-a="ownwin"> Bot tabs in their own window (keep working in yours)</label>
         <label style="margin-top:3px;font-size:12px" title="Off (fast): every number is auto-detected in row order; the ones Track123 can't find are checked again with the carrier from your Carrier column at the end. On: the sheet is done carrier by carrier, each with its carrier chosen (slower)."><input type="checkbox" data-a="cfirst"> Several carriers: choose the carrier first (slower)</label>
         <label style="margin-top:3px;font-size:12px" data-a="uspsrow" title="USPS rows (Carrier USPS, shippo__usps, usps_modern, endicia). Track123 first: they are tracked on Track123 with the others; only the ones Track123 can't find (no status / Not found) go to usps.com, 35 per page - fewer usps.com pages, so usps.com blocks far less. The number of USPS tabs comes from “usps.com speed” below.">USPS rows: <select data-a="umode" style="padding:1px 4px;font-size:12px"><option value="t123first">Track123 first, rest on usps.com</option><option value="site">usps.com only</option><option value="t123">Track123 only</option></select><select data-a="utabs" style="display:none"><option value="1">1 tab</option><option value="2">2 tabs</option><option value="3">3 tabs</option><option value="4">4 tabs</option><option value="5">5 tabs</option><option value="6">6 tabs</option></select></label>
         <label style="margin-top:3px;font-size:12px" data-a="ubudrow" title="usps.com lookups per day on this PC. When it is reached, usps.com stops for the day and those USPS rows stay empty for an “Only blank” run tomorrow. 0 = no limit.">usps.com limit: <input data-a="ubudget" type="number" min="0" step="500" style="width:70px;padding:1px 4px;font-size:12px"> lookups per day (0 = no limit)</label>
         <label style="margin-top:3px;font-size:12px" data-a="upacerow" title="How long each USPS tab waits between two usps.com pages. Slower = usps.com blocks far less, so long runs finish. If usps.com still shows its blank page, the bot rests 2, 10, 20, then 30 min and carries on by itself.">usps.com speed: <select data-a="upace" style="padding:1px 4px;font-size:12px"><option value="normal">Fast · 4 tabs · 15-45 s between pages (blocks sooner)</option><option value="slow">Balanced · 2 tabs · 1-2 min between pages (recommended)</option><option value="steady">Careful · 1 tab · 2.5-5 min between pages (all-day runs)</option></select></label>
         <label style="margin-top:3px;font-size:12px" title="A short random pause (3-10 s) after each batch, and the bot slows down by itself when Track123 shows a security check"><input type="checkbox" data-a="gentle"> Gentle pace (random pauses + auto slow-down)</label>
-        </details>
+        </div>
         <div class="row actions" style="margin-top:12px">
           <button class="p" data-a="start">▶ Start</button><button data-a="pause" title="Pause: the tabs finish the batch they are on (it is written), then wait. ▶ Resume carries on.">⏸ Pause</button><button data-a="stop">■ Stop</button>
           <button data-a="restart" title="Forget the unfinished run and start again from the From row">↺ From the start</button>
@@ -618,7 +618,7 @@
       if (!a || !+a.dataset.goto) return;
       e.preventDefault();
       const t = target();
-      bg({ type: "gotoRow", row: +a.dataset.goto, sheetId: job.sheetId || t.sheetId || "", gid: job.gid || t.gid || "" });
+      bg({ type: "gotoRow", row: +a.dataset.goto, rl: a.dataset.rl || "", sheetId: job.sheetId || t.sheetId || "", gid: job.gid || t.gid || "" });
     });
     $('[data-a="start"]').onclick = start;
     $('[data-a="uwbtn"]').onclick = async () => {
@@ -747,12 +747,13 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     startB.classList.toggle("p", true);
     const pauseB = $('[data-a="pause"]');
     pauseB.disabled = !run || job.paused;
-    pauseB.style.display = "";
+    pauseB.style.display = run ? "" : "none";          // Pause and Stop only show while a run is going
+    { const stopB = $('[data-a="stop"]'); if (stopB) stopB.style.display = run ? "" : "none"; }
     // status
     const total = job.total || 0;
     let cur;
     if (run) {
-      const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${parseInt(s.rows, 10) || ""}" title="Show this row in the sheet"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
+      const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${+s.top || parseInt(s.rows, 10) || ""}" data-rl="${esc(s.rl || "")}" title="${/[–-]/.test(s.rows) && (parseInt(String(s.rows).split(/[–-]/)[1], 10) - (+s.top || 0)) >= (s.n || 0) ? "Rows are spread out (a filter or only blanks): opens the top row of the range" : "Show this row in the sheet"}"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
       cur = `<b>${done}</b> of <b>${total}</b> checked${rate ? ` · <b>${rate}</b>/min` : ""} · <b>${job.left || 0}</b> waiting · ${job.writing || job.pending ? `<b>${job.pending}</b> being written` : "sheet up to date"}${job.round > 1 ? ` · retry round ${job.round}` : ""}${job.active && job.active < job.tabs && Object.values(job.wstate || {}).some((x) => x.site !== "usps") ? ` · <b style="color:var(--gold)">slowed down: ${job.active} of ${job.tabs} tabs</b>` : ""}${job.coolUntil > Date.now() ? ` · break ${Math.ceil((job.coolUntil - Date.now()) / 1000)} s` : ""}${job.ustop ? ` · <b style="color:var(--gold)">usps.com stopped (${job.ustop === "budget" ? "daily limit reached" : "blocked"}) - USPS rows left for “Only blank”</b>` : job.ucap && job.utabs && job.ucap < job.utabs ? ` · <b style="color:var(--gold)">USPS slowed down: up to ${job.ucap} of ${job.utabs} tabs</b>` : ""}${job.ubudget && Object.values(job.wstate || {}).some((x) => x.site === "usps") ? ` · usps.com today ${job.uday || 0}/${job.ubudget}` : ""}${job.ucool > Date.now() ? ` · USPS break ${Math.ceil((job.ucool - Date.now()) / 1000)} s` : ""}<br>${ws.join("<br>")}`;
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
@@ -894,6 +895,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
           const sec = b.until ? Math.max(1, Math.ceil((b.until - Date.now()) / 1000)) : 0;
           setCd(job.paused ? (job.pausedBy === "user" ? "⏸ Paused - click ▶ Resume" : "Waiting for ▶ Next 100…")
             : b.why === "cool" ? `${SITE === "usps" ? "usps.com" : "Track123"} needs a break - carrying on in ${sec >= 3600 ? Math.floor(sec / 3600) + " h " + Math.ceil((sec % 3600) / 60) + " min" : sec >= 90 ? Math.ceil(sec / 60) + " min" : sec + " s"}`
+            : b.why === "retrywait" ? `Giving Track123 time to finish asking the carriers - trying the leftover numbers again in ${sec >= 90 ? Math.ceil(sec / 60) + " min" : sec + " s"}`
             : b.why === "slow" ? "Resting this tab - the bot slowed down (speeds up again by itself)"
             : b.why === "rest" ? `Short pause · next batch in ${sec} s`
             : "Waiting for the other tabs to finish…");

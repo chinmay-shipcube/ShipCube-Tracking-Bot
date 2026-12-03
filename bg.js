@@ -15,7 +15,8 @@ const TRACK_URL = "https://www.track123.com/track?trackNos=";
 const JOB_KEY = "sctrk_job", Q_KEY = "sctrk_q", LOG_KEY = "sctrk_log";
 const VALID_TN = /^[A-Za-z0-9-]{5,50}$/;
 const MAX_BLANK = 8;      // a USPS number is put back this many times when usps.com shows a blank page
-const BATCH = 100, MAX_TRIES = 3, WRITE_CHUNK = 400, MAX_TABS = 10;
+const RETRY_WAIT = 300000;      // a number with no status waits 5 min before its next try: Track123 keeps asking the carrier in the background and has the answer by then
+const BATCH = 100, MAX_TRIES = 5, WRITE_CHUNK = 400, MAX_TABS = 10;
 // USPS rows (Carrier column = USPS / shippo__usps / endicia) are tracked on usps.com, 35 per page
 const USPS_URL = "https://tools.usps.com/go/TrackConfirmAction?tLabels=", USPS_BATCH = 35, USPS_HOME = "https://tools.usps.com/tracking/";
 
@@ -402,7 +403,7 @@ async function precheck(site) {
 // 10 min) - not only at the very end, so a long run doesn't leave blank rows behind for hours.
 function pullRetries(site) {
   const isU = site === "usps", size = isU ? USPS_BATCH : BATCH, now = Date.now();
-  const mine = S.left.filter((x) => (x.site === "usps") === isU && canRetry(x));
+  const mine = S.left.filter((x) => (x.site === "usps") === isU && canRetry(x) && now - (x.leftAt || 0) >= RETRY_WAIT);
   if (!mine.length) return;
   const oldest = Math.min(...mine.map((x) => x.leftAt || now));
   if (mine.length < size && now - oldest < 600000) return;
@@ -458,9 +459,16 @@ const rowsText = (items) => { const r = items.map((x) => x.row); return `${Math.
 
 function checkFinish() {
   if (!S.running || qLeft() > 0 || Object.keys(S.inflight).length) return;
-  const todo = S.left.filter(canRetry);
+  const todo0 = S.left.filter(canRetry), nowT = Date.now();
+  const todo = todo0.filter((x) => nowT - (x.leftAt || 0) >= RETRY_WAIT);
+  if (todo0.length && !todo.length) {     // all of them tried a moment ago: give Track123 time to finish asking the carriers
+    S.retryAt = Math.min(...todo0.map((x) => (x.leftAt || 0) + RETRY_WAIT));
+    if (!S.retryLogged) { S.retryLogged = 1; log(`${todo0.length} number${todo0.length > 1 ? "s" : ""} had no status yet - waiting ${Math.ceil((S.retryAt - nowT) / 60000)} min so Track123 can finish asking the carriers, then trying them again.`, "warn"); }
+    return;
+  }
   if (todo.length) {                      // a retry round for the numbers that had no status yet
-    S.left = S.left.filter((x) => !canRetry(x));
+    S.retryLogged = 0; S.retryAt = 0;
+    S.left = S.left.filter((x) => !todo.includes(x));
     S.queue = byCarrier(todo.filter((x) => x.site !== "usps")); S.pos = 0; S.round++;
     S.uq = todo.filter((x) => x.site === "usps"); S.upos = 0;
     const viaT = S.uq.filter((x) => x.viaT123).length;
@@ -658,7 +666,7 @@ async function replaceWorker(w, home) {
   S.replacing = S.replacing || {}; S.replacing[tid] = true;
   try {
     const nid = await newTab(home);
-    delete S.workers[tid]; S.workers[nid] = w;
+    delete S.workers[tid]; S.workers[nid] = w; lightAll();
     chrome.tabs.update(nid, S.ownWindow !== false ? { autoDiscardable: false, active: true } : { autoDiscardable: false }).catch(() => {});   // in the bot's own window: the fresh tab is the one shown
     chrome.tabs.remove(+tid).catch(() => {});
     save(); setTimeout(() => kick(nid), 4000);
@@ -706,7 +714,7 @@ async function watchdog() {
           delete S.workers[tid]; S.workers[nid] = w;
           chrome.tabs.update(nid, { autoDiscardable: false }).catch(() => {});
           chrome.tabs.remove(+tid).catch(() => {});
-          if (site === "track" && S.light !== false) lightPages(Object.entries(S.workers).filter(([, x]) => ((S.wsite || {})[x] || "track") === "track").map(([id]) => +id));
+          lightAll();
         } catch (e) { log(`Couldn't replace ${name}: ${e.message}`, "bad"); }
       }
       save();
@@ -732,7 +740,7 @@ async function ensureUspsTabs() {
       chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});
       kick(id);
     }
-    S.uactive = need; save(true);
+    S.uactive = need; lightAll(); save(true);
   } finally { openingUsps = false; }
 }
 
@@ -764,6 +772,8 @@ async function closeWorkers() {
 // ---------------- light pages: the Track123 tabs load without pictures / videos / fonts ----------------
 // (only the bot's own Track123 tabs; security-check pictures and usps.com are never touched)
 const LIGHT_RULE = 9101;
+// light pages: no images / video / fonts in the bot's Track123 AND usps.com tabs (text is all the bot reads) - much faster to load
+const lightAll = () => { if (!S || S.light === false) return; return lightPages(Object.keys(S.workers || {}).map(Number)); };
 async function lightPages(tabIds) {
   try {
     const add = tabIds && tabIds.length ? [{
@@ -830,7 +840,7 @@ async function openWorkers(n, selfTab) {
     chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});   // Chrome must not put the tab to sleep
   });
   save(true);
-  lightPages(S.light === false ? [] : ids);
+  lightAll();
   await closeStrays(winId);          // leftover Track123/usps.com tabs from an earlier run (crash, restart…) are closed
   uids.slice(1).forEach((id, i) => { S.rest[S.workers[id]] = Date.now() + 6000 * (i + 1); });   // USPS tabs start a few seconds apart
   ids.concat(uids).forEach((id) => kick(id));
@@ -1113,7 +1123,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
           chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});
           ids.push(id);
         }
-        if (S.light !== false) lightPages(Object.entries(S.workers).filter(([, x]) => ((S.wsite || {})[x] || "track") === "track").map(([id]) => +id));
+        lightAll();
         log(`Track123 tabs: ${cur} → ${n} - opened ${add} more tab${add > 1 ? "s" : ""}${S.paused ? " (they start when you click ▶ Resume)" : ""}.`, "ok");
         save(true); ids.forEach((id) => kick(id));
       } else {
@@ -1180,10 +1190,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (!S.running || S.paused || S.inflight[w] || !S.workers[tabId]) return S.running ? { wait: true } : { stop: true };
       }
       const b = nextBatch(site, max);
-      if (!b) { checkFinish(); return S.running ? { wait: true } : { stop: true }; }
+      if (!b) { checkFinish(); return S.running ? (S.retryAt > Date.now() ? { wait: true, why: "retrywait", until: S.retryAt } : { wait: true }) : { stop: true }; }
       if (site === "usps") { spendBudget(b.tns.length); b.xc = Object.values(S.wsite || {}).some((x) => x !== "usps"); }   // xc: Track123 can give a second opinion
       S.inflight[w] = Object.assign(b, { at: Date.now(), seen: Date.now(), reloads: 0 });
-      S.wstate[w] = { state: "tracking", rows: rowsText(b.items), n: b.tns.length, code: b.code || "", site, at: Date.now() };
+      S.wstate[w] = { state: "tracking", rows: rowsText(b.items), top: Math.min(...b.items.map((x) => x.row)), rl: b.items.map((x) => x.row).sort((p, q) => p - q).join(","), n: b.tns.length, code: b.code || "", site, at: Date.now() };
       save();
       return b;
     });
@@ -1223,7 +1233,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       reply({ ok: true }); return;
     }
     case "gotoRow": return go(async () => {      // show a sheet row: the sheet's tab comes to the front with that row selected
-      const id = String(msg.sheetId || S.sheetId || "").replace(/[^A-Za-z0-9_-]/g, ""), row = Math.max(1, +msg.row || 1);
+      const id = String(msg.sheetId || S.sheetId || "").replace(/[^A-Za-z0-9_-]/g, ""); let row = Math.max(1, +msg.row || 1);
+      // a filter hides rows ("the linked range is hidden"): ask the sheet script (v17) for the first row of the batch that is visible
+      const rl = String(msg.rl || "").split(",").map(Number).filter((x) => x > 0).slice(0, 200);
+      if (rl.length > 1 && S && S.req) { try { const v = await sheetCall("visible", { rows: rl }); if (v && v.ok && +v.row > 0) row = +v.row; } catch {} }
       if (!id) return { ok: false, error: "no sheet" };
       const tabs = await chrome.tabs.query({ url: `https://docs.google.com/spreadsheets/d/${id}/*` });
       const t = tabs.find((x) => x.active) || tabs[0];

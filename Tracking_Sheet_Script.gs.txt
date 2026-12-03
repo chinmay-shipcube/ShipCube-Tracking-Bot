@@ -1,6 +1,6 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v16)
- * LAST UPDATED: 2026-11-28 18:49 IST (v16 - added the tab list for the bot's Tab dropdown)
+ * ShipCube Tracking Bot -> Google Sheet   (v17)
+ * LAST UPDATED: 2026-12-03 18:40 IST (v17 - "visible": the bot opens the first row of a batch that your filter does not hide)
  * Paste this whole file into your sheet: Extensions > Apps Script (replace everything), Save,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone) and copy the link.
  * Updating later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy (link stays the same).
@@ -150,6 +150,15 @@ function doPost(e) {
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (data.action === 'next' || data.action === 'list') return reply_(next_(sh, map, firstRow, lastRow, data));
     if (data.action === 'rows') return reply_(rows_(sh, map, firstRow, lastRow, data));   // v15: every column, for the database
+    if (data.action === 'visible') {   // v17: first of the given rows that is not hidden (by the sheet's filter or by hand)
+      const want = (data.rows || []).map(Number).filter(function (r) { return r >= 1; }).slice(0, 200);
+      for (let i = 0; i < want.length; i++) {
+        let hid = false;
+        try { hid = sh.isRowHiddenByFilter(want[i]) || sh.isRowHiddenByUser(want[i]); } catch (e) {}
+        if (!hid) return reply_({ ok: true, row: want[i] });
+      }
+      return reply_({ ok: true, row: 0 });
+    }
     if (data.action === 'update') return reply_(update_(sh, map, firstRow, lastRow, data));
     return reply_({ ok: false, error: 'Unknown action' });
   } catch (err) {
