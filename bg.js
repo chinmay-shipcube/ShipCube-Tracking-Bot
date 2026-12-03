@@ -95,15 +95,28 @@ function parkUsps(why) {
 }
 const RC_KEY = "sctrk_rc";     // this run's rows (for the final sweep) - kept apart, it's big and doesn't change
 const ready = chrome.storage.local.get([Q_KEY, RC_KEY]).then((r) => { S = Object.assign(fresh(), r[Q_KEY] || {}); S.runCode = r[RC_KEY] || null; S.writing = false; if (S.buffer.length) flush(); });
-let saveT = null;
+let saveT = null, lastHeavy = 0;
+// The run's whole list (up to 100k+ rows) is big: writing it on every change keeps Chrome's disk and CPU busy.
+// Big runs save the list at most every 20 s (and always on Start / Pause / Stop); the small numbers for the panel are saved every time.
 function save(now) {
+  if (!now && saveT && big_()) return;        // big run: one save is already planned - don't push it back every time
   clearTimeout(saveT);
   const go = () => {
-    const { runCode, ...rest } = S; void runCode;
-    chrome.storage.local.set({ [Q_KEY]: rest, [JOB_KEY]: summary() });
+    saveT = null;
+    const big = (S.queue || []).length + (S.uq || []).length > 20000;
+    const heavy = !big || now || Date.now() - lastHeavy > 20000;
+    if (heavy) {
+      lastHeavy = Date.now();
+      const { runCode, ...rest } = S; void runCode;
+      chrome.storage.local.set({ [Q_KEY]: rest, [JOB_KEY]: summary() }).catch((e) => {
+        if (!S.storeWarned) { S.storeWarned = true; log("⚠ Chrome couldn't save the run (" + (e && e.message ? e.message : e) + "). The panel may look frozen - the run itself keeps going. Stop and start again after updating the bot.", "bad"); }
+        chrome.storage.local.set({ [JOB_KEY]: summary() }).catch(() => {});
+      });
+    } else chrome.storage.local.set({ [JOB_KEY]: summary() }).catch(() => {});
   };
-  if (now) go(); else saveT = setTimeout(go, 150);
+  if (now) go(); else saveT = setTimeout(go, big_() ? 1000 : 150);
 }
+const big_ = () => (S && ((S.queue || []).length + (S.uq || []).length > 20000));
 // small summary for the panels (they redraw when it changes)
 function summary() {
   const inflight = Object.keys(S.inflight).length;
@@ -924,6 +937,7 @@ async function startRun(m, sender) {
     S.ubudget = m.uspsBudget === undefined || m.uspsBudget === "" ? 3000 : Math.max(0, +m.uspsBudget || 0);
     if (S.ubudget && (list.some((x) => x.usps) || list.some(isUsps))) log(`usps.com limit: ${S.ubudget} lookups per day on this PC (${ubud.day === today() ? ubud.n : 0} used today).`);
     const rest = list.filter((x) => !isUsps(x));
+    rest.forEach((x) => { delete x.car; });          // only usps.com rows need the carrier text later - keeps the saved run small
     S.queue = first ? byCarrier(rest) : rest;
     S.total = S.queue.length + S.uq.length;
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]

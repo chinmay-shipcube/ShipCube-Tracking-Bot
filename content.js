@@ -643,7 +643,14 @@
         + (miss.length ? `<br><span class="warn">${miss.length} not in the sheet: ${esc(miss.slice(0, 8).join(", "))}${miss.length > 8 ? " …" : ""}</span>` : "");
       log(`usps.com results written by hand: ${items.length - miss.length} number(s) from ${g.pages} usps.com tab(s) - ${summ}${miss.length ? ` · ${miss.length} not in the sheet` : ""}`, "ok");
     };
-    $('[data-a="stop"]').onclick = () => bg({ type: "stopRun", why: "Stopped by you" });
+    $('[data-a="stop"]').onclick = async () => {
+      const sb = $('[data-a="stop"]'); sb.disabled = true;
+      try { await bg({ type: "stopRun", why: "Stopped by you" }); } finally { sb.disabled = false; }
+      // the run is over and its tabs are closed: reset the panel right away (Start comes back) - even if the saved state is late
+      job = Object.assign({}, job, { running: false, paused: false, pausedBy: "", inflight: 0, wstate: {}, alert: "", note: job.note && /stopped/i.test(job.note) ? job.note : "Stopped by you", canResume: (job.left || 0) > 0 || job.canResume });
+      render();
+      const st = $('[data-a="start"]'); if (st) st.disabled = false;
+    };
     $('[data-a="pause"]').onclick = () => bg({ type: "pause" });
     $('[data-a="restart"]').onclick = async () => {
       if (job.running) { log("Stop the bot first.", "warn"); return; }
@@ -822,7 +829,9 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     if (!job.canResume) await store.set("sctrk_lastStart", Object.assign({}, msg, { resume: false, selfTab: null, savedAt: Date.now() }));
     const r = await bg(msg);
     if (!r.ok && r.error) log("Couldn't start: " + r.error, "bad");
+    else if (r && r.ok) job = Object.assign({}, job, { running: true, paused: false });     // show "running" now, the saved state follows
     render();
+    if (!r || !r.ok) { const st = $('[data-a="start"]'); if (st) st.disabled = false; }
   }
 
   // how USPS rows are tracked: Track123 first (the rest on usps.com) - usps.com only - Track123 only
