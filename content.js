@@ -445,8 +445,8 @@
         #sctrk-bot.dark button[data-a="restart"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
         #sctrk-bot button[data-a="uwbtn"]{background:var(--violet);color:#fff;border-color:var(--violet);width:100%;padding:8px}
         #sctrk-bot button[data-a="uwbtn"]:hover:not(:disabled){background:#6D28D9;border-color:#6D28D9}
-        #sctrk-bot button[data-a="tabrefresh"],#sctrk-bot button[data-a="usesel"]{background:#DBEAFE;color:#1D4ED8;border-color:#BFDBFE}
-        #sctrk-bot.dark button[data-a="tabrefresh"],#sctrk-bot.dark button[data-a="usesel"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
+        #sctrk-bot button[data-a="rapply"],#sctrk-bot button[data-a="rclear"],#sctrk-bot button[data-a="tabrefresh"],#sctrk-bot button[data-a="usesel"]{background:#DBEAFE;color:#1D4ED8;border-color:#BFDBFE}
+        #sctrk-bot.dark button[data-a="rapply"],#sctrk-bot.dark button[data-a="rclear"],#sctrk-bot.dark button[data-a="tabrefresh"],#sctrk-bot.dark button[data-a="usesel"]{background:#1E3A8A;color:#DBEAFE;border-color:#1D4ED8}
         #sctrk-bot button.rev{background:#E2E8F0;color:#334155}
         #sctrk-bot.dark button.rev{background:#223152;color:#CBD5E1}
         #sctrk-bot button.rev.on{background:var(--green);color:#fff;border-color:var(--green)}
@@ -507,6 +507,7 @@
           ${SITE === "sheet" ? `<button data-a="usesel" title="Select rows in the sheet (e.g. click row 369, Shift+click row 869), then click this">Use selected rows</button>` : ""}
         </div>
         <div class="dir" data-a="dir" style="margin-top:4px"></div>
+        <div class="row" data-a="rangerow" style="display:none;margin-top:5px;gap:6px"><button data-a="rapply" title="While the bot runs: use the rows in the boxes above from now on. The tabs keep working, rows already done are skipped.">↻ Apply new range</button><button data-a="rclear" title="While the bot runs: remove the range - the whole sheet, until no orders are left.">✕ Remove range</button></div>
         </div>
         <div class="sec"><div class="sec-t">🔎 What to check</div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Check</span>
@@ -568,13 +569,32 @@
       cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
       if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;     // 100 → 1 is reverse by itself
       else cfg.reverse = false;            // a box was emptied: back to top → bottom (⇅ Reverse turns it on again)
-      await saveCfg(); await bg({ type: "resetRun" }); render();
+      await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render();
     };
+    // during a run: apply / remove the range - the bot re-reads the sheet, skips rows it already did, the tabs keep working
+    const applyRange = async (clear) => {
+      if (!job.running) return;
+      if (clear) { $('[data-a="from"]').value = ""; $('[data-a="to"]').value = ""; cfg.reverse = false; }
+      cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
+      if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;
+      await saveCfg();
+      const last = await store.get("sctrk_lastStart", null);
+      if (!last || !last.req) { log("Can't change the range of this run - Stop it and press ▶ Start.", "warn"); return; }
+      const m = Object.assign({}, last, { type: undefined, from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, rangeText: describeRange(), now: now(), resume: false, selfTab: null });
+      ["rapply", "rclear"].forEach((a) => { const x = $('[data-a="' + a + '"]'); if (x) x.disabled = true; });
+      try {
+        const r = await bg({ type: "changeRange", m });
+        if (r && r.ok) { await store.set("sctrk_lastStart", Object.assign({}, m, { type: "startRun", savedAt: Date.now() })); log(`Range changed: ${describeRange()}`, "ok"); }
+        else log("Range not changed: " + ((r && r.error) || "no answer"), "warn");
+      } finally { ["rapply", "rclear"].forEach((a) => { const x = $('[data-a="' + a + '"]'); if (x) x.disabled = false; }); }
+    };
+    $('[data-a="rapply"]').onclick = () => applyRange(false);
+    $('[data-a="rclear"]').onclick = () => applyRange(true);
     $('[data-a="from"]').onchange = rangeChanged; $('[data-a="to"]').onchange = rangeChanged;
     $('[data-a="rev"]').onclick = async () => {
       const fi = $('[data-a="from"]'), ti = $('[data-a="to"]');
       if (cleanRow(fi.value) && cleanRow(ti.value)) { const f = fi.value; fi.value = ti.value; ti.value = f; await rangeChanged(); }
-      else { cfg.reverse = !cfg.reverse; await saveCfg(); await bg({ type: "resetRun" }); render(); }
+      else { cfg.reverse = !cfg.reverse; await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render(); }
       log(`Reverse ${isReverse() ? "ON" : "OFF"}: ${describeRange()}`);
     };
     const us = $('[data-a="usesel"]');
@@ -647,7 +667,7 @@
       const sb = $('[data-a="stop"]'); sb.disabled = true;
       try { await bg({ type: "stopRun", why: "Stopped by you" }); } finally { sb.disabled = false; }
       // the run is over and its tabs are closed: reset the panel right away (Start comes back) - even if the saved state is late
-      job = Object.assign({}, job, { running: false, paused: false, pausedBy: "", inflight: 0, wstate: {}, alert: "", note: job.note && /stopped/i.test(job.note) ? job.note : "Stopped by you", canResume: (job.left || 0) > 0 || job.canResume });
+      job = Object.assign({}, job, { running: false, paused: false, pausedBy: "", inflight: 0, wstate: {}, alert: "", note: job.note && /stopped/i.test(job.note) ? job.note : "Stopped by you", canResume: false, left: 0 });
       render();
       const st = $('[data-a="start"]'); if (st) st.disabled = false;
     };
@@ -668,6 +688,8 @@
     const a = +m[1], b = +(m[2] || m[1]);
     return [Math.min(a, b), Math.max(a, b)];
   }
+  // a stopped / unfinished run can only be continued with the SAME rows - other rows in the boxes mean a new run
+  const canCont = () => !!job.canResume && (!job.rangeText || job.rangeText === describeRange());
   const isReverse = () => (cfg.from && cfg.to ? +cfg.from > +cfg.to : !!cfg.reverse);
   function describeRange() {
     const rev = isReverse();
@@ -719,8 +741,8 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="cfirst"]').closest("label").style.display = cfg.sites === "usps" ? "none" : "";   // USPS only: no carrier choice        // Track123 only: no USPS option
     $('[data-a="cfirst"]').disabled = run || cfg.useCarrier === false;
     $('[data-a="gentle"]').disabled = run;
-    fi.disabled = ti.disabled = $('[data-a="rev"]').disabled = run;
-    if ($('[data-a="usesel"]')) $('[data-a="usesel"]').disabled = run;
+    fi.disabled = ti.disabled = $('[data-a="rev"]').disabled = false; $('[data-a="rangerow"]').style.display = run ? "" : "none";
+    if ($('[data-a="usesel"]')) $('[data-a="usesel"]').disabled = false;
     loadTabs(false); paintTabs();
     const ss = $('[data-a="sheetsel"]');
     if (ss && document.activeElement !== ss) {
@@ -743,7 +765,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     }
     const startB = $('[data-a="start"]');
     startB.disabled = run && !job.paused;
-    startB.textContent = run && job.paused ? (job.pausedBy === "user" ? "▶ Resume" : "▶ Next 100") : !run && job.canResume ? "▶ Continue" : "▶ Start";
+    startB.textContent = run && job.paused ? (job.pausedBy === "user" ? "▶ Resume" : "▶ Next 100") : !run && canCont() ? "▶ Continue" : "▶ Start";
     startB.classList.toggle("p", true);
     const pauseB = $('[data-a="pause"]');
     pauseB.disabled = !run || job.paused;
@@ -808,6 +830,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     if (!cfg.url && !savedSheets().some((x) => x.url)) { log("Set up the Google Sheet first: ⚙ Settings > Google Sheet.", "bad"); openSettings("sheet"); return; }
     cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
     if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;
+    if (job.canResume && !canCont()) { await bg({ type: "resetRun" }); job = Object.assign({}, job, { canResume: false, left: 0 }); }   // new rows typed: start fresh, don't continue the old range
     const c = chosenSheet();
     if (c.page && looksExcel()) { log("This is an Excel (.xlsx) file - the bot can't write into it. Use File > Save as Google Sheets and start the bot on the new Google Sheet.", "bad"); return; }
     cfg.lastSheetId = c.sheetId; cfg.lastGid = c.gid; cfg.lastSheetName = c.sheetName; await saveCfg();
@@ -1248,7 +1271,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     const f = (label, html, hint) => `<div class="f"><div>${label}</div>${html}${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
     const inp = (k, ph, extra) => `<input data-k="${k}" value="${esc(cfg[k])}" placeholder="${esc(ph || "")}" ${extra || ""}>`;
     function draw() {
-      let h = `<div class="row tabs" style="margin-bottom:4px">${[["sheet", "Google Sheet"], ["cols", "Columns & status"], ["sched", "Schedule"], ["db", "Database"], ["team", "Team"]]
+      let h = `<div class="row tabs" style="margin-bottom:4px">${[["sheet", "Google Sheet"], ["cols", "Columns & status"], ["sched", "Schedule"], ["db", "Database"], ["cnt", "Counter"], ["team", "Team"]]
         .map(([k, t]) => `<button data-t="${k}" class="${tab === k ? "p" : ""}">${t}</button>`).join("")}<span style="margin-left:auto;cursor:pointer;font-size:15px" data-x>✕</span></div>`;
       if (tab === "sheet") {
         h += f("Web app link", inp("url", "https://script.google.com/macros/s/…/exec"), "From the sheet: Extensions > Apps Script > Deploy (see GOOGLE SHEET SETUP.txt).")
@@ -1301,7 +1324,12 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
           ${f("Password (used once, not stored)", `<input type="password" data-dbp placeholder="(sign in)" autocomplete="current-password" style="width:100%">`)}
           <div class="row" style="margin-top:10px"><button class="p" data-s="dbsignin">Sign in</button><button data-s="dbtest">Test connection</button><button data-s="dbout">Sign out</button></div>
           <div data-s="dbstatus" class="hint" style="font-size:12px;margin-top:6px"></div>`;
-            } else {
+      } else if (tab === "cnt") {
+        h += `<div class="hint" style="font-size:12px">How many tracking numbers the bot got a status for - counted on this PC, per day. Track123 and usps.com are counted apart.</div>
+          <div class="row" style="margin-top:8px"><button data-cs="track" class="${cntSite === "track" ? "p" : ""}">Track123</button><button data-cs="usps" class="${cntSite === "usps" ? "p" : ""}">USPS (usps.com)</button></div>
+          <div data-cnt style="margin-top:8px" class="hint">Loading…</div>
+          <div class="row" style="margin-top:10px"><button data-s="cntreset">Reset this counter</button></div>`;
+      } else {
         h += `<div style="margin-top:6px">Set the bot up once for every PC:</div>
           <div class="hint" style="font-size:12px">1. Fill in Google Sheet + Columns here.<br>2. Click the button → <b>team-settings.json</b> downloads.<br>3. Put it in the bot folder (replace the old one), copy the folder to the other PCs and load / reload it in chrome://extensions.</div>
           <div class="row" style="margin-top:10px"><button class="p" data-s="team">Download team settings</button></div>`;
@@ -1381,6 +1409,28 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       const dbOut = ov.querySelector('[data-s="dbout"]');
       if (dbOut) dbOut.onclick = async () => { await bg({ type: "dbSignOut" }); await dbShow(); };
       if (tab === "db") dbShow();
+      if (tab === "cnt") {
+        ov.querySelectorAll("[data-cs]").forEach((x) => x.onclick = () => { cntSite = x.dataset.cs; draw(); });
+        const rs = ov.querySelector('[data-s="cntreset"]'); let armed = 0;
+        if (rs) rs.onclick = async () => {
+          if (!armed) { armed = 1; rs.textContent = "Click again to reset " + (cntSite === "usps" ? "USPS" : "Track123") + " counter"; setTimeout(() => { armed = 0; if (rs.isConnected) rs.textContent = "Reset this counter"; }, 5000); return; }
+          await bg({ type: "resetCounter", site: cntSite }); armed = 0; rs.textContent = "Reset this counter"; cntShow();
+        };
+        cntShow();
+        const iv = setInterval(() => { if (!ov.isConnected || tab !== "cnt") clearInterval(iv); else cntShow(); }, 3000);
+      }
+    }
+    let cntSite = "track";
+    async function cntShow() {
+      const box = ov.querySelector("[data-cnt]"); if (!box) return;
+      const r = await bg({ type: "getCounter" }); if (!r || !r.ctr) { box.textContent = "No counter data yet."; return; }
+      const s = cntSite, days = r.ctr.days || {}, fmt = (d) => d.toLocaleDateString("en-CA");
+      const sum = (n) => { const o = { n: 0, del: 0, nf: 0 }; for (let i = 0; i < n; i++) { const d = new Date(); d.setDate(d.getDate() - i); const x = (days[fmt(d)] || {})[s]; if (x) { o.n += x.n; o.del += x.del; o.nf += x.nf; } } return o; };
+      const all = { n: 0, del: 0, nf: 0 }; Object.values(days).forEach((d) => { const x = d[s]; if (x) { all.n += x.n; all.del += x.del; all.nf += x.nf; } });
+      const yd = new Date(); yd.setDate(yd.getDate() - 1); const y = (days[fmt(yd)] || {})[s] || { n: 0, del: 0, nf: 0 }, t = sum(1);
+      const since = r.ctr[s + "Since"] || r.ctr.since;
+      const row = (l, o) => `<tr><td>${l}</td><td style="text-align:right"><b>${o.n.toLocaleString()}</b></td><td style="text-align:right">${o.del.toLocaleString()}</td><td style="text-align:right">${o.nf.toLocaleString()}</td></tr>`;
+      box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr style="color:var(--mute)"><td></td><td style="text-align:right">Tracked</td><td style="text-align:right">Delivered</td><td style="text-align:right">Not found</td></tr>${row("Today", t)}${row("Yesterday", y)}${row("Last 7 days", sum(7))}${row("Last 30 days", sum(30))}${row("All time", all)}</table><div style="margin-top:6px">Counting since ${esc(new Date(since).toLocaleDateString())}. “Tracked” = numbers that got a status (including Not found).</div>`;
     }
     let fixedLinks = [];
     function collect() {

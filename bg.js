@@ -15,7 +15,7 @@ const TRACK_URL = "https://www.track123.com/track?trackNos=";
 const JOB_KEY = "sctrk_job", Q_KEY = "sctrk_q", LOG_KEY = "sctrk_log";
 const VALID_TN = /^[A-Za-z0-9-]{5,50}$/;
 const MAX_BLANK = 8;      // a USPS number is put back this many times when usps.com shows a blank page
-const RETRY_WAIT = 300000;      // a number with no status waits 5 min before its next try: Track123 keeps asking the carrier in the background and has the answer by then
+const RETRY_WAIT = 0;      // a number with no status waits 5 min before its next try: Track123 keeps asking the carrier in the background and has the answer by then
 const BATCH = 100, MAX_TRIES = 5, WRITE_CHUNK = 400, MAX_TABS = 10;
 // USPS rows (Carrier column = USPS / shippo__usps / endicia) are tracked on usps.com, 35 per page
 const USPS_URL = "https://tools.usps.com/go/TrackConfirmAction?tLabels=", USPS_BATCH = 35, USPS_HOME = "https://tools.usps.com/tracking/";
@@ -44,6 +44,20 @@ function addTotal(st, n) {
   n = n || 1;
   if (/^delivered$/i.test(st)) S.totals.delivered += n; else if (/^not found$/i.test(st)) S.totals.notFound += n; else S.totals.notDelivered += n;
   S.totals.checked += n;
+}
+// ---- tracking counter (⚙ Settings > Counter): how many numbers got a status, per day, Track123 and usps.com apart. Kept 400 days, survives restarts.
+const CT_KEY = "sctrk_counter";
+let ctr = { since: Date.now(), days: {} };
+chrome.storage.local.get(CT_KEY).then((r) => { if (r[CT_KEY] && r[CT_KEY].days) ctr = r[CT_KEY]; }).catch(() => {});
+let ctrT = 0;
+function ctrAdd(site, st, n) {
+  const day = new Date().toLocaleDateString("en-CA"), s = site === "usps" ? "usps" : "track";
+  const d = ctr.days[day] || (ctr.days[day] = { track: { n: 0, del: 0, nf: 0 }, usps: { n: 0, del: 0, nf: 0 } });
+  d[s].n += n; if (/^delivered$/i.test(st)) d[s].del += n; else if (/^not found$/i.test(st)) d[s].nf += n;
+  if (!ctrT) ctrT = setTimeout(() => {
+    ctrT = 0; const keys = Object.keys(ctr.days).sort(); while (keys.length > 400) delete ctr.days[keys.shift()];
+    chrome.storage.local.set({ [CT_KEY]: ctr }).catch(() => {});
+  }, 3000);
 }
 const PROB_KEY = "sctrk_problems", STUCK_DAYS = 7;
 const daysSince = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return 0; return Math.floor((Date.now() - new Date(+m[1], +m[2] - 1, +m[3]).getTime()) / 864e5); };
@@ -460,7 +474,10 @@ const rowsText = (items) => { const r = items.map((x) => x.row); return `${Math.
 function checkFinish() {
   if (!S.running || qLeft() > 0 || Object.keys(S.inflight).length) return;
   const todo0 = S.left.filter(canRetry), nowT = Date.now();
-  const todo = todo0.filter((x) => nowT - (x.leftAt || 0) >= RETRY_WAIT);
+  // as soon as the oldest has waited the full time, take every number that has waited at least a third of it too - otherwise the
+  // end of a run trickles: 10-12 numbers per round, each round waiting for the next few to "age"
+  const ripe = todo0.some((x) => nowT - (x.leftAt || 0) >= RETRY_WAIT);
+  const todo = todo0.filter((x) => nowT - (x.leftAt || 0) >= (ripe ? RETRY_WAIT / 3 : RETRY_WAIT));
   if (todo0.length && !todo.length) {     // all of them tried a moment ago: give Track123 time to finish asking the carriers
     S.retryAt = Math.min(...todo0.map((x) => (x.leftAt || 0) + RETRY_WAIT));
     if (!S.retryLogged) { S.retryLogged = 1; log(`${todo0.length} number${todo0.length > 1 ? "s" : ""} had no status yet - waiting ${Math.ceil((S.retryAt - nowT) / 60000)} min so Track123 can finish asking the carriers, then trying them again.`, "warn"); }
@@ -582,7 +599,7 @@ function pace(w, sig, tookAt) {
   if (!S.rest) S.rest = {};
   if (!S.cool) S.cool = { until: 0, level: 0, clean: 0 };
   if (S.active === undefined) S.active = S.tabs;
-  if (S.gentle && S.mode !== "manual") S.rest[w] = Date.now() + 3000 + Math.round(Math.random() * 7000);   // 3-10 s, different every time
+  if (S.gentle && S.mode !== "manual" && ((S.wsite || {})[w] || "track") === "usps") S.rest[w] = Date.now() + 3000 + Math.round(Math.random() * 7000);   // 3-10 s, different every time
   if (S.mode === "manual") return;
   if (((S.wsite || {})[w] || "track") === "usps") {          // USPS: its own pacing, the Track123 tabs carry on
     const un = S.utabs || 1;
@@ -849,10 +866,17 @@ async function openWorkers(n, selfTab) {
 // ---------------- start / stop / resume ----------------
 async function startRun(m, sender) {
   await ready;
-  if (S.running) return { ok: false, error: "Already running" };
-  const keepLog = m.resume && S.queue.length > S.pos;
+  if (S.running && !m.rerange) return { ok: false, error: "Already running" };
+  const rr = !!m.rerange && S.running;          // new range while the run goes on: the tabs keep working
+  if (m.rerange && !rr) return { ok: false, error: "Not running" };
+  const keepLog = !rr && m.resume && S.queue.length > S.pos;
   if (!keepLog) {
     const old = S;
+    if (rr) {
+      S.req = Object.assign({}, m.req, { base: Object.assign({}, m.req.base, { ensureChecked: !!(S.req && S.req.base && S.req.base.ensureChecked) }) });
+      S.sheetName = m.sheetName || S.sheetName; S.rangeText = m.rangeText || "";
+      log(`↻ New range: ${S.rangeText} - reading the rows (the tabs keep working)…`);
+    } else {
     S = fresh(); S.winId = old.winId || null;      // keep using the bot's window
     S.req = m.req; S.mode = m.mode; S.db = !!(m.db && await dbCfg()); S.tabs = m.mode === "manual" ? 1 : Math.max(1, Math.min(MAX_TABS, +m.tabs || 2));
     S.gentle = m.gentle !== false; S.active = S.tabs; S.light = true; S.ownWindow = m.ownWindow !== false;
@@ -862,9 +886,11 @@ async function startRun(m, sender) {
     S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
     save(true);
     log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
+    }
     const r = await readRange(m);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
     if (!S.running) return { ok: true };                 // stopped meanwhile
+    if (!r.ok && rr) { log("New range not applied - sheet error: " + r.error, "bad"); return { ok: false, error: r.error }; }
     if (!r.ok) { S.running = false; S.note = "Sheet error - " + r.error; log("Sheet: " + r.error, "bad"); save(true); return { ok: false, error: r.error }; }
     if (r.broken && r.broken.length) log(`Sheet rows ${r.broken.slice(0, 8).join(", ")}${r.broken.length > 8 ? "…" : ""}: tracking number shows as 9.36E+21 - format the column as Plain text and retype it. Skipped.`, "warn");
     if (r.invalid && r.invalid.length) log(`Skipped sheet rows ${r.invalid.slice(0, 8).join(", ")}${r.invalid.length > 8 ? "…" : ""}: tracking number has characters Track123 doesn't accept (like _ ).`, "warn");
@@ -938,20 +964,29 @@ async function startRun(m, sender) {
       log(m.sites === "usps" ? `Sites: USPS only - all ${list.length} rows are USPS rows (Carrier column not used).`
         : `Sites: only Track123 rows - ${n0 - list.length} USPS rows left for the other run.`);
     }
+    let rrDone = 0;
+    if (rr) {        // rows already handled in this run (sent to a tab, being tracked, or waiting for a retry) are not queued again
+      const hs = new Set();
+      S.queue.slice(0, S.pos).forEach((x) => hs.add(x.row)); (S.uq || []).slice(0, S.upos || 0).forEach((x) => hs.add(x.row));
+      Object.values(S.inflight || {}).forEach((bt) => (bt.items || []).forEach((x) => hs.add(x.row))); (S.left || []).forEach((x) => hs.add(x.row));
+      rrDone = Math.max(0, (S.total || 0) - qLeft());
+      let drop = 0; for (let i = list.length - 1; i >= 0; i--) if (hs.has(list[i].row)) { list.splice(i, 1); drop++; }
+      if (drop) log(`${drop} row${drop > 1 ? "s" : ""} of the new range were already done in this run - skipped.`);
+    }
     S.uq = list.filter(isUsps).map((x) => ({ row: x.row, tn: x.tn, code: "", site: "usps", car: x.car || "" })); S.upos = 0;
     S.umode = umode;
     const nUs = list.filter((x) => x.usps).length;
     if (nUs) log(`USPS: ${nUs} USPS rows are tracked on Track123 first - the ones it can't find go on to usps.com at the end.`);
-    S.utabs = Math.max(1, Math.min(6, +m.uspsTabs || 1)); S.uactive = S.utabs; S.ucap = S.utabs; S.ublank = 0; S.ublocks = 0; S.ufresh = 0; S.udenied = 0; S.ustop = "";
+    if (!rr) { S.utabs = Math.max(1, Math.min(6, +m.uspsTabs || 1)); S.uactive = S.utabs; S.ucap = S.utabs; S.ublank = 0; S.ublocks = 0; S.ufresh = 0; S.udenied = 0; S.ustop = ""; }
     setUspsPace(m.uspsPace);
     S.ubudget = m.uspsBudget === undefined || m.uspsBudget === "" ? 3000 : Math.max(0, +m.uspsBudget || 0);
     if (S.ubudget && (list.some((x) => x.usps) || list.some(isUsps))) log(`usps.com limit: ${S.ubudget} lookups per day on this PC (${ubud.day === today() ? ubud.n : 0} used today).`);
     const rest = list.filter((x) => !isUsps(x));
     rest.forEach((x) => { delete x.car; });          // only usps.com rows need the carrier text later - keeps the saved run small
-    S.queue = first ? byCarrier(rest) : rest;
-    S.total = S.queue.length + S.uq.length;
+    S.queue = first ? byCarrier(rest) : rest; S.pos = 0;
+    S.total = rrDone + S.queue.length + S.uq.length;
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]
-    S.runCode = {}; S.swept = false; S.sweeping = false;
+    if (!rr) S.runCode = {}; S.swept = false; S.sweeping = false;
     // [code, carrier code, site, usps-first, was Delivered in the sheet]
     const delTxt = String(m.deliveredText || "Delivered").toLowerCase().trim();
     const wasDel = {};
@@ -959,8 +994,7 @@ async function startRun(m, sender) {
     S.guardOn = (r.items || []).some((x) => x.status !== undefined);
     S.queue.forEach((x) => { S.runCode[x.row] = [x.code || "", x.cc || "", "track", x.usps ? 1 : 0, wasDel[x.row] || 0]; });
     S.uq.forEach((x) => { S.runCode[x.row] = ["", "", "usps", 0, wasDel[x.row] || 0]; });
-    S.problems = []; S.kept = []; S.scheduled = !!m.scheduled;
-    chrome.storage.local.remove(PROB_KEY).catch(() => {});
+    if (!rr) { S.problems = []; S.kept = []; S.scheduled = !!m.scheduled; chrome.storage.local.remove(PROB_KEY).catch(() => {}); }
     if (!S.guardOn && (r.items || []).length) log("Tip: update the sheet script to v14 so rows that already say Delivered are never set back to an earlier status.", "warn");
     S.rng = { from: r.from, to: r.to, dir: r.dir || (m.dir || 1) };
     chrome.storage.local.set({ [RC_KEY]: S.runCode });
@@ -977,7 +1011,7 @@ async function startRun(m, sender) {
       } else if (m.useCarrier) log("Couldn't load Track123's carrier list - only your carrier rules are used this run.", "warn");
       if (Object.keys(prefixHits).length) log("Carrier from prefix: " + Object.entries(prefixHits).map(([a, b]) => a + " → " + b + " row" + (b > 1 ? "s" : "")).join(", "), "ok");
     }
-    if (!S.total) {
+    if (!S.total && !rr) {
       S.running = false; S.note = "Nothing to check ✓";
       log(`Nothing to check in rows ${r.from} → ${r.to}${r.skipped ? ` (${r.skipped} already delivered)` : ""}.`, "ok");
       save(true); return { ok: true };
@@ -992,6 +1026,11 @@ async function startRun(m, sender) {
     setUspsPace(m.uspsPace || S.upace);
     if (m.uspsBudget !== undefined && m.uspsBudget !== "") S.ubudget = Math.max(0, +m.uspsBudget || 0);
     log(`▶ Continuing - ${qLeft()} numbers left, ${S.tabs} tab${S.tabs > 1 ? "s" : ""}.`);
+  }
+  if (rr) {
+    S.alert = ""; save(true); kickAll();
+    log(`↻ New range applied: ${S.queue.length + (S.uq || []).length} numbers left to do.`, "ok");
+    return { ok: true };
   }
   // smart tab count: never more Track123 tabs than there are Track123 pages of work
   // (80 numbers = 1 page = 1 tab, even with 10 tabs chosen; one page = up to 100 numbers of one carrier)
@@ -1012,7 +1051,7 @@ function stopRun(why) {
   S.uq = back.filter((x) => x.site === "usps").concat((S.uq || []).slice(S.upos || 0)); S.upos = 0;
   lightPages([]);
   S.running = false; S.paused = false; S.pausedBy = ""; S.finishing = false; S.note = why || "Stopped"; S.alert = ""; S.wstate = {};
-  log(`■ ${why || "Stopped"}${qLeft() ? ` - ${qLeft()} numbers not done yet (▶ Start continues)` : ""}`, "warn");
+  log(`■ ${why || "Stopped"}`, "warn");
   save(true);
   if (S.buffer.length) flush();      // results already received are still written
 }
@@ -1067,6 +1106,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     case "log": log(msg.m, msg.c); reply({ ok: true }); return;
     case "whoami": return go(() => ({ tabId, worker: (S.workers && S.workers[tabId]) || null }));
     case "startRun": return go(() => startRun(msg, sender));
+    case "changeRange": return go(() => startRun(Object.assign({}, msg.m || {}, { rerange: true }), sender));   // new / removed range during a run
     case "stopRun": return go(async () => {   // ■ Stop: write what the tabs already have, end the run, then close every bot tab (⏸ Pause keeps them open)
       if (S.stopping) return { ok: true };
       const was = S.running;
@@ -1087,6 +1127,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         S.uq = again.filter((x) => x.site === "usps").concat((S.uq || []).slice(S.upos || 0)); S.upos = 0;
         S.stopping = false;
         stopRun(msg.why);
+        // ■ Stop = a clean end: nothing is kept to "continue", the button is ▶ Start again (it re-reads the sheet, so rows already written are skipped)
+        S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.left = []; S.total = S.totals ? S.totals.checked : 0; save(true);
         const t1 = Date.now();                // wait until everything received is in the sheet (up to 2 min)
         if (S.buffer.length && !S.writing) flush();
         while ((S.buffer.length || S.writing) && Date.now() - t1 < 120000) await new Promise((r) => setTimeout(r, 500));
@@ -1212,12 +1254,21 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const ws = guard((msg.writes || []).concat(direct));
       ws.forEach(checkProblem);
       S.buffer.push(...ws);
-      Object.entries(msg.counts || {}).forEach(([k, v]) => addTotal(k, v));
+      const cSite = (S.wsite || {})[w] === "usps" ? "usps" : "track";
+      Object.entries(msg.counts || {}).forEach(([k, v]) => { addTotal(k, v); ctrAdd(cSite, k, v); });
       S.wstate[w] = { state: "done", rows: "", n: 0, at: Date.now(), site: (S.wsite || {})[w] || "track" };
       if (S.fix) S.fix[w] = 0;             // this tab works again
       if (!S.stopping) pace(w, msg.signal || {}, tookAt);     // while stopping: no rests / fresh tabs
       if (S.mode === "manual") { S.paused = true; S.pausedBy = "manual"; }
       save(); flush(); checkFinish();
+      return { ok: true };
+    });
+    case "getCounter": return go(() => ({ ok: true, ctr }));
+    case "resetCounter": return go(() => {
+      const s = msg.site === "usps" ? "usps" : "track";
+      Object.values(ctr.days).forEach((d) => { d[s] = { n: 0, del: 0, nf: 0 }; });
+      ctr[s + "Since"] = Date.now();
+      chrome.storage.local.set({ [CT_KEY]: ctr }).catch(() => {});
       return { ok: true };
     });
     case "schedule": return go(async () => { await chrome.storage.local.set({ [SCHED_KEY]: msg.sched || {} }); return { ok: true, next: await planSchedule() }; });
