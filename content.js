@@ -1428,9 +1428,9 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       const sum = (n) => { const o = { n: 0, del: 0, nf: 0 }; for (let i = 0; i < n; i++) { const d = new Date(); d.setDate(d.getDate() - i); const x = (days[fmt(d)] || {})[s]; if (x) { o.n += x.n; o.del += x.del; o.nf += x.nf; } } return o; };
       const all = { n: 0, del: 0, nf: 0 }; Object.values(days).forEach((d) => { const x = d[s]; if (x) { all.n += x.n; all.del += x.del; all.nf += x.nf; } });
       const yd = new Date(); yd.setDate(yd.getDate() - 1); const y = (days[fmt(yd)] || {})[s] || { n: 0, del: 0, nf: 0 }, t = sum(1);
-      const since = r.ctr[s + "Since"] || r.ctr.since;
+      
       const row = (l, o) => `<tr><td>${l}</td><td style="text-align:right"><b>${o.n.toLocaleString()}</b></td><td style="text-align:right">${o.del.toLocaleString()}</td><td style="text-align:right">${o.nf.toLocaleString()}</td></tr>`;
-      box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr style="color:var(--mute)"><td></td><td style="text-align:right">Tracked</td><td style="text-align:right">Delivered</td><td style="text-align:right">Not found</td></tr>${row("Today", t)}${row("Yesterday", y)}${row("Last 7 days", sum(7))}${row("Last 30 days", sum(30))}${row("All time", all)}</table><div style="margin-top:6px">Counting since ${esc(new Date(since).toLocaleDateString())}. “Tracked” = numbers that got a status (including Not found).</div>`;
+      box.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr style="color:var(--mute)"><td></td><td style="text-align:right">Tracked</td><td style="text-align:right">Delivered</td><td style="text-align:right">Not found</td></tr>${row("Today", t)}${row("Yesterday", y)}${row("Last 7 days", sum(7))}${row("Last 30 days", sum(30))}</table><div style="margin-top:6px">Only the last 31 days are kept (older days are deleted automatically). “Tracked” = numbers that got a status (including Not found).</div>`;
     }
     let fixedLinks = [];
     function collect() {

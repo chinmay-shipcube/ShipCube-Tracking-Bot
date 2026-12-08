@@ -45,17 +45,20 @@ function addTotal(st, n) {
   if (/^delivered$/i.test(st)) S.totals.delivered += n; else if (/^not found$/i.test(st)) S.totals.notFound += n; else S.totals.notDelivered += n;
   S.totals.checked += n;
 }
-// ---- tracking counter (⚙ Settings > Counter): how many numbers got a status, per day, Track123 and usps.com apart. Kept 400 days, survives restarts.
+// ---- tracking counter (⚙ Settings > Counter): how many numbers got a status, per day, Track123 and usps.com apart. Only the last 31 days are kept, older days are deleted. Survives restarts.
 const CT_KEY = "sctrk_counter";
 let ctr = { since: Date.now(), days: {} };
-chrome.storage.local.get(CT_KEY).then((r) => { if (r[CT_KEY] && r[CT_KEY].days) ctr = r[CT_KEY]; }).catch(() => {});
+chrome.storage.local.get(CT_KEY).then((r) => {
+  if (r[CT_KEY] && r[CT_KEY].days) ctr = r[CT_KEY];
+  const keys = Object.keys(ctr.days).sort(); while (keys.length > 31) delete ctr.days[keys.shift()];      // trim old days when the bot starts, too
+}).catch(() => {});
 let ctrT = 0;
 function ctrAdd(site, st, n) {
   const day = new Date().toLocaleDateString("en-CA"), s = site === "usps" ? "usps" : "track";
   const d = ctr.days[day] || (ctr.days[day] = { track: { n: 0, del: 0, nf: 0 }, usps: { n: 0, del: 0, nf: 0 } });
   d[s].n += n; if (/^delivered$/i.test(st)) d[s].del += n; else if (/^not found$/i.test(st)) d[s].nf += n;
   if (!ctrT) ctrT = setTimeout(() => {
-    ctrT = 0; const keys = Object.keys(ctr.days).sort(); while (keys.length > 400) delete ctr.days[keys.shift()];
+    ctrT = 0; const keys = Object.keys(ctr.days).sort(); while (keys.length > 31) delete ctr.days[keys.shift()];
     chrome.storage.local.set({ [CT_KEY]: ctr }).catch(() => {});
   }, 3000);
 }
