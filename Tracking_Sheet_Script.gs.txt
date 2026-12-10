@@ -1,6 +1,13 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v18)
- * LAST UPDATED: 2026-12-10 17:30 IST (v18 - red Status cell for "change tracking number"; the red goes away when a real status is written)
+ * ShipCube Tracking Bot -> Google Sheet   (v21)
+ * LAST UPDATED: 2026-12-10 20:10 IST (v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
+ *
+ * NEW IN v19
+ *   1) "Status History" column (added by itself): every time a row's status CHANGES one line is added, e.g.
+ *        Pre-Transit - 10/12/26 11:55\nIn Transit - 10/12/26 12:00\nDelivered - 11/12/26 09:10
+ *      A check with no change adds nothing; "Not found" is never logged. Time = when the bot saw the change.
+ *   2) 28-day trim: trimNow() / setupNightlyTrim() - deletes rows whose ORDER date ("Order Date" / "Ship Date" column)
+ *      is older than TRIM_DAYS; the rows below move up. Starts as a DRY RUN (TRIM_DRY_RUN = true) - see below.
  * Paste this whole file into your sheet: Extensions > Apps Script (replace everything), Save,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone) and copy the link.
  * Updating later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy (link stays the same).
@@ -42,6 +49,8 @@ const COLUMNS = {
   lastUpdate: ['last update', 'last event', 'latest update', 'last tracking'],
   checked:    ['checked on', 'last checked', 'checked at', 'bot checked'],
   t123:       ['track123 status', 'detailed status', 'carrier status'],
+  history:    ['status history', 'tracking history', 'status log', 'history'],
+  orderDate:  ['order date', 'ship date', 'date ordered', 'order placed', 'order created', 'created date'],
   carrier:    ['carrier', 'shipper', 'courier', 'shipping carrier', 'carrier name', 'shipping company', 'carrier code', 'logistics'],
 };
 
@@ -128,7 +137,7 @@ function doPost(e) {
   let data = {};
   try { data = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return reply_({ ok: false, error: 'Bad request' }); }
   if (data.token !== TOKEN) return reply_({ ok: false, error: 'Wrong password (TOKEN)' });
-  const writes = data.action === 'update';
+  const writes = data.action === 'update' || data.action === 'trim';
   const lock = writes ? LockService.getScriptLock() : null;
   if (lock && !lock.tryLock(25000)) return reply_({ ok: false, busy: true, error: 'The sheet is busy - try again' });   // never an HTML error page
   try {
@@ -144,7 +153,7 @@ function doPost(e) {
       const found = {};
       Object.keys(map.cols).forEach(function (f) { found[f] = colLetter_(map.cols[f]) + ' = ' + map.names[f]; });
       if (!map.cols.date && map.cols.status) found.date = colLetter_(sh.getLastColumn() + 1) + ' = Date (will be added)';
-      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 16 });
+      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 21 });
     }
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
@@ -160,6 +169,7 @@ function doPost(e) {
       return reply_({ ok: true, row: 0 });
     }
     if (data.action === 'update') return reply_(update_(sh, map, firstRow, lastRow, data));
+    if (data.action === 'trim') return reply_(trimOld_(sh, map, +data.days || TRIM_DAYS, (TRIM_DRY_RUN || data.dry === true)));
     return reply_({ ok: false, error: 'Unknown action' });
   } catch (err) {
     return reply_({ ok: false, error: String(err) });
@@ -192,6 +202,7 @@ function next_(sh, map, firstRow, lastRow, data) {
   const n = hi - lo + 1;
   const tns = sh.getRange(lo, map.cols.tracking, n, 1).getDisplayValues();
   const sts = sh.getRange(lo, map.cols.status, n, 1).getDisplayValues();
+  const dts = data.action === 'list' && map.cols.date ? sh.getRange(lo, map.cols.date, n, 1).getDisplayValues() : null;   // v20: Status Date, for the "USPS · no date" run
   const cars = data.action === 'list' && map.cols.carrier ? sh.getRange(lo, map.cols.carrier, n, 1).getDisplayValues() : null;   // the bot picks the carrier on Track123
   // "Skip rows checked in the last N hours": compare the Checked On cell with the bot's clock (both as text, so time zones don't matter)
   const freshH = +data.fresh || 0;
@@ -222,9 +233,9 @@ function next_(sh, map, firstRow, lastRow, data) {
     if (!uniq[key] && nUniq >= limit) { full = true; nextRow = r; remaining++; continue; }
     if (!uniq[key]) { uniq[key] = true; nUniq++; }
     // v14: 'list' also sends the current Status, so the bot never sets a Delivered row back to an earlier status
-    items.push(data.action === 'list' ? { row: r, tn: tn, carrier: cars ? String(cars[i][0]).trim() : '', status: String(sts[i][0]) } : { row: r, tn: tn, status: String(sts[i][0]) });
+    items.push(data.action === 'list' ? { row: r, tn: tn, carrier: cars ? String(cars[i][0]).trim() : '', status: String(sts[i][0]), date: dts ? String(dts[i][0]).trim() : undefined } : { row: r, tn: tn, status: String(sts[i][0]) });
   }
-  return Object.assign(base, { items: items, nextRow: nextRow, remaining: remaining, broken: broken, invalid: invalid, skipped: skipped, skippedFresh: skippedFresh, freshApplied: freshH > 0, freshNoColumn: freshH > 0 && !map.cols.checked, onlyApplied: true, blankApplied: true, done: !items.length });
+  return Object.assign(base, { items: items, nextRow: nextRow, remaining: remaining, broken: broken, invalid: invalid, skipped: skipped, skippedFresh: skippedFresh, freshApplied: freshH > 0, freshNoColumn: freshH > 0 && !map.cols.checked, onlyApplied: true, blankApplied: true, dateApplied: !!dts, done: !items.length });
 }
 
 /** Write statuses. Each item: { row, tn, status, t123, delivered, last, checked } */
@@ -275,6 +286,8 @@ function update_(sh, map, firstRow, lastRow, data) {
   const items = data.items || [];
   if (items.some(function (it) { return it.date; })) ensureDateColumn_(sh, map);
   if (data.ensureChecked && items.length) ensureColumn_(sh, map, 'checked', 'Checked On');
+  if (items.some(function (it) { return it.status && !/^not found$/i.test(String(it.status)); })) ensureColumn_(sh, map, 'history', 'Status History');   // v19
+  const hist = [];   // v19: {r, st} for the status history
   let written = 0, moved = 0;
   const missing = [], reds = {}, plain = {};   // v18: rows whose Status cell turns red / gets a normal status
   // FAST (v12): read only the rows this write touches; the whole tracking column only if a number moved
@@ -301,7 +314,7 @@ function update_(sh, map, firstRow, lastRow, data) {
   };
   items.forEach(function (it) {
     const key = String(it.tn || '').toUpperCase();
-    if (!key || !it.status) return;
+    if (!key || (!it.status && !it.dateOnly)) return;     // v21: dateOnly = the row keeps its status, only the date / checked time is written
     let rows;
     if (it.row && tnOfRow[it.row] === key) rows = [it.row];
     else { rows = index[key] || []; if (rows.length) moved++; }     // someone inserted/sorted rows: found it again
@@ -313,10 +326,40 @@ function update_(sh, map, firstRow, lastRow, data) {
       put(r, 'lastUpdate', it.last);
       put(r, 'checked', it.checked);
       put(r, 'date', it.date);
+      if (it.dateOnly) { written++; return; }
+      hist.push({ r: r, st: String(it.status) });
       if (it.red) reds[r] = 1; else { plain[r] = 1; delete reds[r]; }
       written++;
     });
   });
+  // v19: STATUS HISTORY - one line per CHANGE (old status read BEFORE the new one is pasted below)
+  if (hist.length && map.cols.history) {
+    try {
+      const tz = sh.getParent().getSpreadsheetTimeZone();
+      const stamp = Utilities.formatDate(new Date(), tz, 'dd/MM/yy HH:mm');
+      const newSt = {};
+      hist.forEach(function (h) { newSt[h.r] = h.st; });
+      const hr = Object.keys(newSt).map(Number).sort(function (a, b) { return a - b; });
+      const chunks = [];   // read only near the touched rows (gaps over 500 rows are skipped)
+      hr.forEach(function (r) { const c = chunks[chunks.length - 1]; if (c && r - c[1] <= 500) c[1] = r; else chunks.push([r, r]); });
+      const oldSt = {}, oldH = {};
+      chunks.forEach(function (c) {
+        const n = c[1] - c[0] + 1;
+        const sv = sh.getRange(c[0], map.cols.status, n, 1).getDisplayValues();
+        const hv = sh.getRange(c[0], map.cols.history, n, 1).getValues();
+        for (let i = 0; i < n; i++) { oldSt[c[0] + i] = String(sv[i][0]).trim(); oldH[c[0] + i] = String(hv[i][0] == null ? '' : hv[i][0]); }
+      });
+      hr.forEach(function (r) {
+        const nw = newSt[r];
+        if (/^not found$/i.test(nw)) return;
+        const old = oldSt[r] || '';
+        if (old.toLowerCase() === nw.toLowerCase()) return;          // no change - nothing is added
+        let h = oldH[r] || '';
+        if (!h && old && !/^not found$/i.test(old)) h = old + ' - earlier';   // row had a status before the history existed
+        put(r, 'history', (h ? h + '\n' : '') + nw + ' - ' + stamp);
+      });
+    } catch (e) { /* the history must never stop a status from being written */ }
+  }
   // Paste in as few calls as possible, per column:
   //   rows next to each other -> one block "paste" (setValues) per run of rows, e.g. 100 rows = 1 call
   //   rows spread out (delivered rows skipped in between) -> one call per distinct value (all "In transit" cells at once)
@@ -349,7 +392,7 @@ function update_(sh, map, firstRow, lastRow, data) {
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { ok: true, written: written, moved: moved, missing: missing, v: 18 };
+  return { ok: true, written: written, moved: moved, missing: missing, v: 21 };
 }
 
 // "2026-10-21 15:34" -> minutes (null if it isn't a date)
@@ -361,4 +404,63 @@ function minutesOf_(v) {
 
 function reply_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// v19: 28-DAY TRIM  (the master sheet keeps everything - this working sheet keeps the last TRIM_DAYS days)
+//   Rows whose ORDER date (heading "Order Date" or "Ship Date") is older than TRIM_DAYS are deleted and the rows below
+//   move up. Rows with no readable order date are NEVER deleted.
+//   HOW TO USE: 1) leave TRIM_DRY_RUN = true, run trimNow() from the Apps Script editor (Run), then View > Logs:
+//                  it only says how many rows it WOULD delete.  2) happy? set TRIM_DRY_RUN = false.
+//               3) run setupNightlyTrim() once - it deletes by itself every night at ~3 am (best when the bot is idle).
+//   The bot copes with moving rows (it finds a number again by its tracking number), but its From / To rows and the
+//   "PC 1 of 2" split are row numbers - so trim when the bot is stopped or between rounds.
+const TRIM_DAYS = 28;
+const TRIM_DRY_RUN = true;
+const TRIM_MAX_SHARE = 0.6;   // safety: never delete more than 60% of the rows in one go
+
+function parseOrderDate_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return null;
+  const d = new Date(t.replace(/-/g, ' '));            // "8-December-2026" -> "8 December 2026"
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function trimOld_(sh, map, days, dry) {
+  if (!map.cols.orderDate) return { ok: false, error: 'No order date column found (heading "Order Date" or "Ship Date")' };
+  const first = map.headerRow + 1, last = sh.getLastRow();
+  if (last < first) return { ok: true, deleted: 0, dry: dry };
+  const vals = sh.getRange(first, map.cols.orderDate, last - first + 1, 1).getValues();
+  const cutoff = Date.now() - days * 86400000;
+  const del = [];
+  vals.forEach(function (x, i) { const d = parseOrderDate_(x[0]); if (d && d.getTime() < cutoff) del.push(first + i); });
+  const total = last - first + 1;
+  if (del.length > total * TRIM_MAX_SHARE) return { ok: false, error: 'Refused: it would delete ' + del.length + ' of ' + total + ' rows (more than ' + Math.round(TRIM_MAX_SHARE * 100) + '%). Check the order date column.' };
+  if (dry || !del.length) return { ok: true, dry: !!dry, wouldDelete: del.length, deleted: 0, of: total, days: days };
+  const blocks = [];
+  del.forEach(function (r) { const b = blocks[blocks.length - 1]; if (b && r === b[0] + b[1]) b[1]++; else blocks.push([r, 1]); });
+  for (let k = blocks.length - 1; k >= 0; k--) sh.deleteRows(blocks[k][0], blocks[k][1]);   // bottom block first, so the numbers stay right
+  SpreadsheetApp.flush();
+  return { ok: true, dry: false, deleted: del.length, of: total, days: days };
+}
+
+// run from the Apps Script editor, or let the nightly trigger run it (the tab = SHEET_NAME, '' = first tab, of THIS spreadsheet)
+function trimNow() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) { console.log('busy - try again'); return; }
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sh = SHEET_NAME ? ss.getSheetByName(SHEET_NAME) : ss.getSheets()[0];
+    const res = trimOld_(sh, findColumns_(sh, {}), TRIM_DAYS, TRIM_DRY_RUN);
+    console.log(JSON.stringify(res));
+    return res;
+  } finally { lock.releaseLock(); }
+}
+
+function setupNightlyTrim() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'trimNow') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('trimNow').timeBased().everyDays(1).atHour(3).create();
+  console.log('Nightly trim set for about 3 am (' + (TRIM_DRY_RUN ? 'DRY RUN - nothing is deleted until TRIM_DRY_RUN = false' : 'LIVE') + ')');
 }

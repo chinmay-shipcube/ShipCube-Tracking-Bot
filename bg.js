@@ -81,9 +81,14 @@ function checkProblem(w) {
 // rows that were Delivered in the sheet are never set back to an earlier status (a flaky page can't undo a delivery)
 function guard(writes) {
   if (!S.runCode || !S.guardOn) return writes;
-  return writes.filter((w) => {
+  return writes.map((w) => {
     const c = S.runCode[w.row];
-    if (c && c[5] && /^not found$/i.test(String(w.st || w.status || ""))) { S.keptNF = (S.keptNF || 0) + 1; return false; }   // keep the status it already had
+    // keep the status it already had - but the Status Date / checked time is still written (dateOnly, sheet script v21), so the date never stays blank
+    if (c && c[5] && /^not found$/i.test(String(w.st || w.status || ""))) { S.keptNF = (S.keptNF || 0) + 1; return { row: w.row, tn: w.tn, dateOnly: true, date: w.date, checked: w.checked }; }
+    return w;
+  }).filter((w) => {
+    if (w.dateOnly) return true;
+    const c = S.runCode[w.row];
     if (!c || !c[4] || w.del) return true;
     (S.kept = S.kept || []).push(w.row);
     if ((S.problems = S.problems || []).length < 2000) S.problems.push({ row: w.row, tn: w.tn, st: String(w.st || w.status || ""), date: w.date || "", why: `Was Delivered, now shows “${w.st || w.status}” - kept Delivered` });
@@ -1004,9 +1009,9 @@ async function startRun(m, sender) {
     S.running = true; S.startedAt = Date.now(); S.note = "";
     S.nonstop = !!m.nonstop; S.nsBreak = Math.max(0, +m.nsBreak || 0); S.uspsOff = !!m.uspsOff; S.q17 = []; S.q17pos = 0; S.nsRoundNo = 1; S.nsBetween = false; S.nsChecked = Date.now();
     if (S.nonstop) chrome.storage.local.set({ [NS_KEY]: Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }) }).catch(() => {});
-    S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
+    S.onlyKind = m.onlyUsNoDate ? "usnd" : m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
     save(true);
-    log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
+    log(`▶ ${m.onlyUsNoDate ? "USPS rows with no Status Date · " : m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
     }
     const r = await readRange(m);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
@@ -1023,6 +1028,12 @@ async function startRun(m, sender) {
     if (m.onlyNF && !r.onlyApplied) {          // older script: it doesn't know the "only Not found" filter
       if ((r.items || []).every((x) => x.status !== undefined)) r.items = r.items.filter((x) => /^not found$/i.test(String(x.status).trim()));
       else { S.running = false; S.note = "Update the sheet script for the Not found run"; log("The 'Only Not found' run needs the new sheet script - paste it and deploy a new version, then try again.", "bad"); save(true); return { ok: false, error: S.note }; }
+    }
+    if (m.onlyUsNoDate) {                       // TEMPORARY "USPS · no date": rows whose Status Date cell is empty (USPS is picked below by the Carrier column)
+      if (!r.dateApplied) { S.running = false; S.note = "Update the sheet script (v20) for the USPS · no date run"; log("“USPS · no date” needs sheet script v20 and a “Status Date” column - paste Tracking_Sheet_Script.gs.txt into Apps Script and deploy a new version, then try again.", "bad"); save(true); return { ok: false, error: S.note }; }
+      const n0 = (r.items || []).length;
+      r.items = (r.items || []).filter((x) => !String(x.date || "").trim());
+      log(`USPS · no date: ${r.items.length} of ${n0} rows have an empty Status Date (Delivered / Expired already skipped).`);
     }
     if (m.onlyBNF) {                            // "Blank + Not found": keep rows whose Status is empty or says Not found
       if ((r.items || []).every((x) => x.status !== undefined)) {
@@ -1068,6 +1079,11 @@ async function startRun(m, sender) {
     // USPS rows: "t123first" = Track123 first, what it can't find goes to usps.com · "site" = straight to usps.com · "t123" = Track123 only
     // "USPS only" = everything goes straight to usps.com (Track123 is never used, whatever the USPS-rows box says)
     const umode = m.sites === "usps" ? "site" : (rr ? S.uspsOff : m.uspsOff) ? "t123" : m.uspsMode || (m.uspsSite === false ? "t123" : "t123first");
+    if (m.onlyUsNoDate) {                       // keep only the USPS rows (Carrier column: usps / endicia / shippo usps…)
+      const n0 = list.length;
+      for (let i = list.length - 1; i >= 0; i--) if (!usRow(list[i])) list.splice(i, 1);
+      log(`USPS · no date: ${list.length} of ${n0} rows are USPS rows.${list.length ? "" : " (needs “Use the Carrier column” on)"}`);
+    }
     const isUsps = (x) => x.nsU ? true : umode === "site" && usRow(x);
     if (umode === "t123first") list.forEach((x) => { if (usRow(x)) { x.usps = true; if (first && !x.code) x.code = "usps"; if (!first) x.cc = x.cc || "usps"; } });
     // "Sites" switch: one Chrome profile can do only the Track123 rows while another profile does only the USPS rows

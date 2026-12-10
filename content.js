@@ -530,7 +530,7 @@
         <div class="sec" data-a="whatsec"><div class="sec-t">🔎 What to check</div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Check</span>
           <div class="seg" title="All rows, or a 'Not found run': only rows whose Status says Not found, tracked again with the carrier from the Carrier column">
-            <button data-what="all">All rows</button><button data-what="blank" title="Only rows whose Status cell is empty - fills the gaps">Only blank</button><button data-what="nf">Only “Not found”</button><button data-what="bnf" title="Rows whose Status is empty OR says Not found - both in one run">Blank + Not found</button></div></div>
+            <button data-what="all">All rows</button><button data-what="blank" title="Only rows whose Status cell is empty - fills the gaps">Only blank</button><button data-what="nf">Only “Not found”</button><button data-what="bnf" title="Rows whose Status is empty OR says Not found - both in one run">Blank + Not found</button><button data-what="usnd" title="TEMPORARY: only USPS rows (by the Carrier column) whose Status Date cell is empty. Delivered / Expired rows are skipped as usual. Needs sheet script v20.">USPS · no date</button></div></div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sites</span>
           <div class="seg" title="Both = one run does Track123 and usps.com together. To run two at once (e.g. in a second Chrome profile or on another PC), give one run 'Track123 only' and the other 'USPS only' - they never touch the same rows.">
             <button data-site="">Both</button><button data-site="track">Track123 only</button><button data-site="usps">USPS only</button></div></div>
@@ -583,7 +583,7 @@
       render();
     };
     panel.querySelectorAll("[data-site]").forEach((b) => b.onclick = async () => { cfg.sites = b.dataset.site; if (cfg.sites === "usps") cfg.uspsSite = true; await saveCfg(); await bg({ type: "resetRun" }); render(); });
-    panel.querySelectorAll("[data-what]").forEach((b) => b.onclick = async () => { cfg.onlyNF = b.dataset.what === "nf"; cfg.onlyBlank = b.dataset.what === "blank"; cfg.onlyBNF = b.dataset.what === "bnf"; await saveCfg(); await bg({ type: "resetRun" }); render(); });
+    panel.querySelectorAll("[data-what]").forEach((b) => b.onclick = async () => { cfg.onlyNF = b.dataset.what === "nf"; cfg.onlyBlank = b.dataset.what === "blank"; cfg.onlyBNF = b.dataset.what === "bnf"; cfg.onlyUsNoDate = b.dataset.what === "usnd"; await saveCfg(); await bg({ type: "resetRun" }); render(); });
     const rangeChanged = async () => {
       cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
       if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;     // 100 → 1 is reverse by itself
@@ -756,7 +756,7 @@
     const tabs = cfg.tabs || 2;
     { const ts = $('[data-a="tabsel"]'); if (document.activeElement !== ts) ts.value = String([1, 2, 4, 6, 8, 10].includes(tabs) ? tabs : 2); ts.disabled = run && cfg.sites === "usps"; }
     panel.querySelectorAll("[data-site]").forEach((b) => { b.classList.toggle("on", b.dataset.site === (cfg.sites || "")); b.disabled = run || (cfg.useCarrier === false && b.dataset.site === "track"); });
-    panel.querySelectorAll("[data-what]").forEach((b) => { b.classList.toggle("on", b.dataset.what === (cfg.onlyBNF ? "bnf" : cfg.onlyNF ? "nf" : cfg.onlyBlank ? "blank" : "all")); b.disabled = run; });
+    panel.querySelectorAll("[data-what]").forEach((b) => { b.classList.toggle("on", b.dataset.what === (cfg.onlyUsNoDate ? "usnd" : cfg.onlyBNF ? "bnf" : cfg.onlyNF ? "nf" : cfg.onlyBlank ? "blank" : "all")); b.disabled = run; });
     const rate = job.startedAt && done ? Math.round(done / Math.max(1, ((run ? Date.now() : job.finishedAt || Date.now()) - job.startedAt) / 60000)) : 0;
     $('[data-a="modehint"]').textContent = `${tabs} Track123 tab${tabs > 1 ? "s" : ""} at the same time${tabs > 4 ? " - watch the speed and security checks" : tabs > 2 ? " - Track123 may show its security check more often" : ""}`;
     const fi = $('[data-a="from"]'), ti = $('[data-a="to"]');
@@ -847,7 +847,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
-    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop ? `Ready · 🔁 24/7 · ${nsRange().text} · every row once per round, Delivered / Expired skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
+    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop ? `Ready · 🔁 24/7 · ${nsRange().text} · every row once per round, Delivered / Expired skipped` : `Ready · ${cfg.onlyUsNoDate ? "only USPS rows with no Status Date · " : cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
     {
       const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
@@ -912,7 +912,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       .map(([a, c]) => [a.trim().toUpperCase(), c.trim()]).filter(([a, c]) => a && c);
     const couriers = cfg.useCarrier === false || job.canResume || cfg.sites === "usps" ? [] : await courierList();
     const only = cfg.onlyNF && !cfg.onlyBNF ? ["not found"] : [];
-    const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
+    const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF, onlyUsNoDate: !!cfg.onlyUsNoDate && !cfg.onlyBNF && !cfg.onlyNF && !cfg.onlyBlank,
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };
@@ -920,7 +920,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       const nr = nsRange();
       const both = cfg.useCarrier !== false;
       const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
-      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: !!cfg.uspsOff, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: [], onlyNF: false, onlyBlank: false, onlyBNF: false, sites: "",
+      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: !!cfg.uspsOff, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: [], onlyNF: false, onlyBlank: false, onlyBNF: false, onlyUsNoDate: false, sites: "",
         carrierFirst: false, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text });
       if (!msg.couriers.length && both) msg.couriers = await courierList();
     }
