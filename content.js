@@ -6,8 +6,9 @@
 (() => {
   if (window.top !== window || document.getElementById("sctrk-bot")) return;
   // "side" = Chrome's side panel (click the bot icon) · "track" = a Track123 tab (works in the background, shows a small badge)
-  const SITE = window.SCTRK_SIDE ? "side" : /track123\.com$/i.test(location.hostname) ? "track" : /(^|\.)usps\.com$/i.test(location.hostname) ? "usps" : "sheet";
-  const WORKS = SITE === "track" || SITE === "usps";    // a tab that tracks numbers (Track123 or usps.com)
+  const SITE = window.SCTRK_SIDE ? "side" : /track123\.com$/i.test(location.hostname) ? "track" : /(^|\.)usps\.com$/i.test(location.hostname) ? "usps" : /(^|\.)17track\.net$/i.test(location.hostname) ? "t17" : "sheet";
+  const WORKS = SITE === "track" || SITE === "usps" || SITE === "t17";
+  if (SITE === "t17") { try { localStorage.setItem("tourDone", '"true"'); } catch {} }     // 17track's welcome tour would hide the results    // a tab that tracks numbers (Track123 or usps.com)
   // side panel: the tab open next to it (so "This sheet" works when a Google Sheet is open)
   let sideTab = { url: "", title: "" };
   const here = () => {
@@ -285,7 +286,7 @@
     logEl.innerHTML = logLines.map((l) => `<div class="${l.c || ""}">${esc(l.t)}  ${esc(l.m).replace(/\b(rows?) (\d+(?:[–-]\d+)?)/gi, (_m, a, b) => `${a} <a data-goto="${parseInt(b, 10)}" title="Show this row in the sheet">${b}</a>`)}</div>`).join("");
     logEl.scrollTop = logEl.scrollHeight;
   }
-  function log(m, c) { return bg({ type: "log", m: (WORKS && WORKER ? `[${SITE === "usps" ? "USPS tab" : "Tab"} ${WORKER}] ` : "") + m, c }); }
+  function log(m, c) { return bg({ type: "log", m: (WORKS && WORKER ? `[${SITE === "usps" ? "USPS tab" : SITE === "t17" ? "17track tab" : "Tab"} ${WORKER}] ` : "") + m, c }); }
 
   // ---------------- panel ----------------
   let panel, logEl;
@@ -455,6 +456,11 @@
         #sctrk-bot .seg button{font-weight:600}
         #sctrk-bot .seg button[data-what].on{background:var(--blue);color:#fff}
         #sctrk-bot .seg button[data-site].on{background:var(--teal);color:#fff}
+        #sctrk-bot .seg.mode button{flex:1;padding:8px 10px;font-size:13px}
+        #sctrk-bot .seg button[data-mode].on{background:var(--blue);color:#fff}
+        #sctrk-bot .seg button[data-usps="on"].on{background:var(--teal);color:#fff}
+        #sctrk-bot .seg button[data-usps="off"].on{background:#DC2626;color:#fff}
+        #sctrk-bot.dark .seg button[data-mode].on{background:var(--blue);color:#fff}
         #sctrk-bot.dark .seg button[data-what].on{background:var(--blue);color:#fff}
         #sctrk-bot.dark .seg button[data-site].on{background:var(--teal);color:#fff}
         #sctrk-bot .seg button:not(.on):hover:not(:disabled){background:#EEF2FF}
@@ -489,6 +495,18 @@
         <span class="gear" data-a="settings" title="Settings">⚙ Settings</span><span class="thm" data-a="theme" title="Theme">◐</span><span class="x" data-a="min" title="minimize">▁</span></div>
       <div class="steps"><span class="pill idle" data-a="pill">Ready</span><span class="st" data-step="pick">1 · Read sheet</span><span class="st" data-step="track">2 · Tabs tracking</span><span class="st" data-step="write">3 · Writing to sheet</span><span class="st" data-step="done">4 · Done</span></div>
       <div class="bd">
+        <div class="sec"><div class="row" style="gap:10px"><span class="lbl" style="margin:0">Mode</span>
+          <div class="seg mode" style="flex:1" title="Normal = the rows and checks you choose below, one run. 24/7 = runs all day by itself: the whole sheet in rounds (every row once per round, Delivered / Expired skipped), new rows at the bottom picked up within ~5 min, Track123 and usps.com at the same time.">
+            <button data-mode="normal">Normal</button><button data-mode="nonstop">24/7</button></div></div>
+          <div class="row" data-a="nsrow" style="display:none;margin-top:8px;gap:10px;flex-wrap:wrap">
+            <label style="font-size:12px" title="Two PCs on the same sheet: set one to PC 1 of 2 and the other to PC 2 of 2. Each takes every other row, so they never track the same row - new rows are shared out the same way.">This PC
+              <select data-a="pcsel" style="font-weight:600"><option value="1/1">Only PC</option><option value="1/2">PC 1 of 2</option><option value="2/2">PC 2 of 2</option><option value="1/3">PC 1 of 3</option><option value="2/3">PC 2 of 3</option><option value="3/3">PC 3 of 3</option></select></label>
+            <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Tick it to rest between rounds. Untick = the next round starts straight away. New rows are still picked up during a break. You can change it during a run."><input type="checkbox" data-a="nsbreakon"> Break between rounds
+              <select data-a="nsbreak" style="font-weight:600"><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label>
+          </div>
+          <div class="row" data-a="usrow" style="display:none;margin-top:8px;gap:10px"><span class="lbl" style="margin:0">usps.com</span>
+            <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1">On</button><button data-usps="off" style="flex:1">Off</button></div></div>
+          <div class="muted" data-a="nshint" style="display:none;font-size:11.5px;margin-top:6px">🔁 Round after round. Every row once per round (Delivered / Expired skipped); new rows at the bottom are picked up within 5 min; Track123 and usps.com work at the same time. Use From / To below to limit the rows (empty = whole sheet). Check and Sites aren't used.</div></div>
         <div class="sec"><div class="sec-t">⚡ Speed</div>
         <div class="row" style="justify-content:space-between">
           <label title="How many Track123 tabs work at the same time. More tabs = faster, but Track123 shows its security check more often." style="font-size:12px">Track123 speed
@@ -499,7 +517,7 @@
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sheet</span><select data-a="sheetsel" style="flex:1;min-width:0" title="Which Google Sheet the bot works on. Add your sheets in ⚙ Settings > Google Sheet."></select></div>
         <div class="row" style="margin-top:6px;gap:6px"><span class="lbl" style="margin:0">Tab</span><select data-a="tabpick" style="flex:1;min-width:0" title="Which tab (sub-sheet) of the Google Sheet the bot works on. Auto = the tab you have open."><option value="">Auto (the open tab)</option></select><button data-a="tabrefresh" title="Reload the list of tabs" style="padding:4px 8px">↻</button></div>
         <div class="file" data-a="file"></div>
-        <div class="lbl" style="margin-top:10px">Sheet rows to check <span style="text-transform:none;font-weight:400">(row numbers on the left of the sheet, not Sr.no)</span></div>
+        <div data-a="rangebox"><div class="lbl" style="margin-top:10px">Sheet rows to check <span style="text-transform:none;font-weight:400">(row numbers on the left of the sheet, not Sr.no)</span></div>
         <div class="row range" style="margin-top:4px">
           From <input data-a="from" inputmode="numeric" title="Sheet row to start at. Empty = the first row (or the last row when Reverse is on).">
           to <input data-a="to" inputmode="numeric" title="Sheet row to finish at. Empty or 0 = keep going until there are no orders left.">
@@ -507,9 +525,9 @@
           ${SITE === "sheet" ? `<button data-a="usesel" title="Select rows in the sheet (e.g. click row 369, Shift+click row 869), then click this">Use selected rows</button>` : ""}
         </div>
         <div class="dir" data-a="dir" style="margin-top:4px"></div>
-        <div class="row" data-a="rangerow" style="display:none;margin-top:5px;gap:6px"><button data-a="rapply" title="While the bot runs: use the rows in the boxes above from now on. The tabs keep working, rows already done are skipped.">↻ Apply new range</button><button data-a="rclear" title="While the bot runs: remove the range - the whole sheet, until no orders are left.">✕ Remove range</button></div>
+        <div class="row" data-a="rangerow" style="display:none;margin-top:5px;gap:6px"><button data-a="rapply" title="While the bot runs: use the rows in the boxes above from now on. The tabs keep working, rows already done are skipped.">↻ Apply new range</button><button data-a="rclear" title="While the bot runs: remove the range - the whole sheet, until no orders are left.">✕ Remove range</button></div></div>
         </div>
-        <div class="sec"><div class="sec-t">🔎 What to check</div>
+        <div class="sec" data-a="whatsec"><div class="sec-t">🔎 What to check</div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Check</span>
           <div class="seg" title="All rows, or a 'Not found run': only rows whose Status says Not found, tracked again with the carrier from the Carrier column">
             <button data-what="all">All rows</button><button data-what="blank" title="Only rows whose Status cell is empty - fills the gaps">Only blank</button><button data-what="nf">Only “Not found”</button><button data-what="bnf" title="Rows whose Status is empty OR says Not found - both in one run">Blank + Not found</button></div></div>
@@ -544,6 +562,7 @@
           <div class="f"><b data-a="sNF">0</b><span>not found</span></div>
         </div>
         <div class="probs" data-a="probs" style="display:none"></div>
+        <div style="text-align:right;margin-top:6px"><button data-a="clearlog" title="Empty the log below (does not touch the run or the sheet)" style="padding:2px 9px;font-size:11.5px">🗑 Clear log</button></div>
         <div class="log"></div>
         <div class="foot">${SITE !== "track" ? "Start here - the Track123 tabs work in the background and the statuses appear in this sheet." : "Each tab takes the next free 100, tracks them and hands them in - all tabs at the same time."}</div>
       </div>`;
@@ -578,13 +597,15 @@
       cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
       if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;
       await saveCfg();
-      const last = await store.get("sctrk_lastStart", null);
+      const ns = !!job.nonstop, last = await store.get(ns ? "sctrk_nsmsg" : "sctrk_lastStart", null);
       if (!last || !last.req) { log("Can't change the range of this run - Stop it and press ▶ Start.", "warn"); return; }
-      const m = Object.assign({}, last, { type: undefined, from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, rangeText: describeRange(), now: now(), resume: false, selfTab: null });
+      const nr = nsRange();
+      const m = Object.assign({}, last, ns ? { type: undefined, from: nr.from, to: nr.to, dir: 1, rangeText: nr.text, now: now(), resume: false, selfTab: null }
+        : { type: undefined, from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, rangeText: describeRange(), now: now(), resume: false, selfTab: null });
       ["rapply", "rclear"].forEach((a) => { const x = $('[data-a="' + a + '"]'); if (x) x.disabled = true; });
       try {
         const r = await bg({ type: "changeRange", m });
-        if (r && r.ok) { await store.set("sctrk_lastStart", Object.assign({}, m, { type: "startRun", savedAt: Date.now() })); log(`Range changed: ${describeRange()}`, "ok"); }
+        if (r && r.ok) { if (!ns) await store.set("sctrk_lastStart", Object.assign({}, m, { type: "startRun", savedAt: Date.now() })); log(`Range changed: ${ns ? nr.text : describeRange()}`, "ok"); }
         else log("Range not changed: " + ((r && r.error) || "no answer"), "warn");
       } finally { ["rapply", "rclear"].forEach((a) => { const x = $('[data-a="' + a + '"]'); if (x) x.disabled = false; }); }
     };
@@ -624,6 +645,16 @@
     $('[data-a="cfirst"]').onchange = async (e) => { cfg.carrierFirst = e.target.checked; await saveCfg(); await bg({ type: "resetRun" }); };
     $('[data-a="ownwin"]').onchange = async (e) => { cfg.ownWindow = e.target.checked; await saveCfg(); };
     $('[data-a="gentle"]').onchange = async (e) => { cfg.gentle = e.target.checked; await saveCfg(); };
+    $('[data-a="pcsel"]').onchange = async (e) => { cfg.pcSplit = e.target.value; await saveCfg(); };
+    const nsBrk = () => (cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0);
+    $('[data-a="nsbreak"]').onchange = async (e) => { cfg.nsBreak = +e.target.value || 5; await saveCfg(); if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
+    $('[data-a="nsbreakon"]').onchange = async (e) => { cfg.nsBreakOn = !!e.target.checked; if (cfg.nsBreakOn && !(+cfg.nsBreak > 0)) cfg.nsBreak = 5; await saveCfg(); $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn; if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
+    panel.querySelectorAll("[data-usps]").forEach((x) => x.onclick = async () => {
+      cfg.uspsOff = x.dataset.usps === "off"; await saveCfg();
+      if (job.running) await bg({ type: "setUsps", on: !cfg.uspsOff });
+      render();
+    });
+    panel.querySelectorAll("[data-mode]").forEach((x) => x.onclick = async () => { if (job.running) return; cfg.nonstop = x.dataset.mode === "nonstop"; await saveCfg(); await bg({ type: "resetRun" }); render(); });
     // "USPS tab 2" / "Tab 3" in the tab lines: open that tab. On mouse DOWN - the lines are redrawn every second,
     // so a normal click (down + up on the same element) was often lost.
     panel.addEventListener("mousedown", (e) => {
@@ -671,6 +702,7 @@
       render();
       const st = $('[data-a="start"]'); if (st) st.disabled = false;
     };
+    $('[data-a="clearlog"]').onclick = async () => { await bg({ type: "clearLog" }); logLines = []; paintLog(); };
     $('[data-a="pause"]').onclick = () => bg({ type: "pause" });
     $('[data-a="restart"]').onclick = async () => {
       if (job.running) { log("Stop the bot first.", "warn"); return; }
@@ -690,6 +722,13 @@
   }
   // a stopped / unfinished run can only be continued with the SAME rows - other rows in the boxes mean a new run
   const canCont = () => !!job.canResume && (!job.rangeText || job.rangeText === describeRange());
+  // 24/7 rows: From / To (either order), always top → bottom; no To = to the end, and new rows at the bottom are picked up
+  const nsRange = () => {
+    let f = +cfg.from || 0, t = +cfg.to || 0;
+    if (f && t && f > t) [f, t] = [t, f];
+    const text = !f && !t ? "24/7 - whole sheet, round after round" : `24/7 - rows ${f || "first"} → ${t || "the end"}, round after round`;
+    return { from: f ? String(f) : "", to: t ? String(t) : "", text };
+  };
   const isReverse = () => (cfg.from && cfg.to ? +cfg.from > +cfg.to : !!cfg.reverse);
   function describeRange() {
     const rev = isReverse();
@@ -741,6 +780,33 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="cfirst"]').closest("label").style.display = cfg.sites === "usps" ? "none" : "";   // USPS only: no carrier choice        // Track123 only: no USPS option
     $('[data-a="cfirst"]').disabled = run || cfg.useCarrier === false;
     $('[data-a="gentle"]').disabled = run;
+    panel.querySelectorAll("[data-mode]").forEach((x) => { x.classList.toggle("on", (x.dataset.mode === "nonstop") === !!cfg.nonstop); x.disabled = run; });
+    $('[data-a="nshint"]').style.display = cfg.nonstop ? "" : "none";
+    $('[data-a="nsrow"]').style.display = cfg.nonstop ? "" : "none";
+    // 24/7: no "Gentle pace" / "Bot tabs in their own window" choice - tabs open in your window, no random pauses
+    $('[data-a="gentle"]').closest("label").style.display = cfg.nonstop ? "none" : "";
+    $('[data-a="ownwin"]').closest("label").style.display = cfg.nonstop ? "none" : "";
+    { const ub = panel.querySelector('.bd button[data-a="uwbtn"]'), uo = $('[data-a="uwout"]');   // 24/7: no hand-written usps.com results
+      if (ub && ub.parentElement) ub.parentElement.style.display = cfg.nonstop ? "none" : ""; void uo; }
+    $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
+    if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
+    $('[data-a="nsbreakon"]').checked = !!cfg.nsBreakOn; $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn;
+    $('[data-a="usrow"]').style.display = (cfg.nonstop || run) && cfg.sites !== "usps" && cfg.useCarrier !== false ? "" : "none";
+    { const off = run ? !!job.uspsOff : !!cfg.uspsOff; panel.querySelectorAll("[data-usps]").forEach((x) => x.classList.toggle("on", (x.dataset.usps === "off") === off)); }
+    $('[data-a="rangebox"]').style.display = "";
+    $('[data-a="rev"]').style.display = cfg.nonstop ? "none" : "";
+    if (cfg.nonstop) $('[data-a="dir"]').textContent = nsRange().text + (cfg.to ? "" : " · new rows at the bottom are picked up");
+    $('[data-a="whatsec"]').style.display = cfg.nonstop ? "none" : "";
+    // 24/7 has its own rules: no carrier-first choice, no "USPS rows" choice (the usps.com On/Off switch does it), no restart button
+    if (cfg.nonstop) {
+      $('[data-a="cfirst"]').closest("label").style.display = "none";
+      $('[data-a="uspsrow"]').style.display = "none";
+      $('[data-a="restart"]').style.display = "none";
+      const off = run ? !!job.uspsOff : !!cfg.uspsOff;       // usps.com Off: its limit / speed settings are not needed
+      $('[data-a="ubudrow"]').style.display = off ? "none" : "";
+      $('[data-a="upacerow"]').style.display = off ? "none" : "";
+      $('[data-a="nshint"]').style.display = "none";          // the line under the rows box already says it
+    } else $('[data-a="restart"]').style.display = "";
     fi.disabled = ti.disabled = $('[data-a="rev"]').disabled = false; $('[data-a="rangerow"]').style.display = run ? "" : "none";
     if ($('[data-a="usesel"]')) $('[data-a="usesel"]').disabled = false;
     loadTabs(false); paintTabs();
@@ -775,12 +841,13 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     const total = job.total || 0;
     let cur;
     if (run) {
-      const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${+s.top || parseInt(s.rows, 10) || ""}" data-rl="${esc(s.rl || "")}" title="${/[–-]/.test(s.rows) && (parseInt(String(s.rows).split(/[–-]/)[1], 10) - (+s.top || 0)) >= (s.n || 0) ? "Rows are spread out (a filter or only blanks): opens the top row of the range" : "Show this row in the sheet"}"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
+      const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : s.site === "t17" ? "17track tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${+s.top || parseInt(s.rows, 10) || ""}" data-rl="${esc(s.rl || "")}" title="${/[–-]/.test(s.rows) && (parseInt(String(s.rows).split(/[–-]/)[1], 10) - (+s.top || 0)) >= (s.n || 0) ? "Rows are spread out (a filter or only blanks): opens the top row of the range" : "Show this row in the sheet"}"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
       cur = `<b>${done}</b> of <b>${total}</b> checked${rate ? ` · <b>${rate}</b>/min` : ""} · <b>${job.left || 0}</b> waiting · ${job.writing || job.pending ? `<b>${job.pending}</b> being written` : "sheet up to date"}${job.round > 1 ? ` · retry round ${job.round}` : ""}${job.active && job.active < job.tabs && Object.values(job.wstate || {}).some((x) => x.site !== "usps") ? ` · <b style="color:var(--gold)">slowed down: ${job.active} of ${job.tabs} tabs</b>` : ""}${job.coolUntil > Date.now() ? ` · break ${Math.ceil((job.coolUntil - Date.now()) / 1000)} s` : ""}${job.ustop ? ` · <b style="color:var(--gold)">usps.com stopped (${job.ustop === "budget" ? "daily limit reached" : "blocked"}) - USPS rows left for “Only blank”</b>` : job.ucap && job.utabs && job.ucap < job.utabs ? ` · <b style="color:var(--gold)">USPS slowed down: up to ${job.ucap} of ${job.utabs} tabs</b>` : ""}${job.ubudget && Object.values(job.wstate || {}).some((x) => x.site === "usps") ? ` · usps.com today ${job.uday || 0}/${job.ubudget}` : ""}${job.ucool > Date.now() ? ` · USPS break ${Math.ceil((job.ucool - Date.now()) / 1000)} s` : ""}<br>${ws.join("<br>")}`;
+      if (job.nonstop) cur = (job.nsBetween ? `<b>🔁 24/7</b> · round ${job.nsRoundNo} done - ${job.nsNextAt > Date.now() + 30000 ? `break, next round at <b>${new Date(job.nsNextAt).toTimeString().slice(0, 5)}</b>` : "next round is starting"} (by itself)` : `<b>🔁 24/7</b> · round ${job.nsRoundNo} · new rows are picked up within 5 min`) + "<br>" + cur;
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
-    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
+    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop ? `Ready · 🔁 24/7 · ${nsRange().text} · every row once per round, Delivered / Expired skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
     {
       const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
@@ -849,8 +916,16 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };
+    if (cfg.nonstop) {        // 24/7: the rows in From / To (empty = whole sheet) top → bottom, every row except finished ones, Track123 + usps.com at the same time
+      const nr = nsRange();
+      const both = cfg.useCarrier !== false;
+      const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
+      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: !!cfg.uspsOff, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: [], onlyNF: false, onlyBlank: false, onlyBNF: false, sites: "",
+        carrierFirst: false, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text });
+      if (!msg.couriers.length && both) msg.couriers = await courierList();
+    }
     // scheduled runs repeat the settings of the last ▶ Start (sheet, rows, speed, sites, USPS…)
-    if (!job.canResume) await store.set("sctrk_lastStart", Object.assign({}, msg, { resume: false, selfTab: null, savedAt: Date.now() }));
+    if (!job.canResume && !cfg.nonstop) await store.set("sctrk_lastStart", Object.assign({}, msg, { resume: false, selfTab: null, savedAt: Date.now() }));
     const r = await bg(msg);
     if (!r.ok && r.error) log("Couldn't start: " + r.error, "bad");
     else if (r && r.ok) job = Object.assign({}, job, { running: true, paused: false });     // show "running" now, the saved state follows
@@ -920,6 +995,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
             : b.why === "cool" ? `${SITE === "usps" ? "usps.com" : "Track123"} needs a break - carrying on in ${sec >= 3600 ? Math.floor(sec / 3600) + " h " + Math.ceil((sec % 3600) / 60) + " min" : sec >= 90 ? Math.ceil(sec / 60) + " min" : sec + " s"}`
             : b.why === "retrywait" ? `Giving Track123 time to finish asking the carriers - trying the leftover numbers again in ${sec >= 90 ? Math.ceil(sec / 60) + " min" : sec + " s"}`
             : b.why === "slow" ? "Resting this tab - the bot slowed down (speeds up again by itself)"
+            : b.why === "t17wait" ? "17track waits until Track123 has finished this round, then checks the Not found numbers"
             : b.why === "rest" ? `Short pause · next batch in ${sec} s`
             : "Waiting for the other tabs to finish…");
           await sleep(b.until ? Math.min(1500, Math.max(300, b.until - Date.now())) : 1500); continue;
@@ -929,6 +1005,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
         const same = SITE === "usps" ? (/\/tracking\//.test(location.pathname)
             && decodeURIComponent(location.pathname + location.search).replace(/[^A-Za-z0-9]/g, "").toUpperCase().includes(b.tns.join("").toUpperCase()))
             || (() => { const k = uspsCards(); return b.tns.some((t) => k.has(t)); })()      // the results are already on screen
+          : SITE === "t17" ? (() => { const h = decodeURIComponent(location.hash || "").toUpperCase(); return b.tns.every((t) => h.includes(t)); })()
           : here.length === b.tns.length && b.tns.every((t) => here.includes(t));
         if (!same) {                                           // open this batch on Track123 - the page reloads and the bot carries on
           const opens = +(sessionStorage.getItem("sctrk_opens") || 0);
@@ -938,10 +1015,11 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
           navigating = true;        // this page is going away - don't start another engine on it
           setTimeout(() => { navigating = false; maybeWork(true); }, 25000);   // the site didn't load it: try again
           location.href = b.url;
+          if (SITE === "t17") setTimeout(() => location.reload(), 150);    // 17track only changes the #part - reload so the new numbers load
           return;
         }
         sessionStorage.removeItem("sctrk_opens");
-        const ok = SITE === "usps" ? await trackUsps(b) : await track(b);
+        const ok = SITE === "usps" ? await trackUsps(b) : SITE === "t17" ? await track17(b) : await track(b);
         if (!ok || navigating) break;          // stopped, or the page is reloading
         // results are handed in - the loop takes the next 100 straight away
       }
@@ -949,7 +1027,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
   }
   async function giveBack(b, why) {   // a batch that can't be done now: everything goes to the retry list
     log(`${why} - its ${b.items.length} numbers are retried at the end.`, "warn");
-    await bg({ type: "result", writes: [], counts: {}, unresolved: b.items.map((it) => Object.assign({}, it, SITE === "usps" ? { blank: (it.blank || 0) + 1 } : { tries: (it.tries || 0) + 1 })) });
+    await bg({ type: "result", writes: [], counts: {}, unresolved: b.items.map((it) => Object.assign({}, it, SITE === "t17" ? { site: "t17", t17tries: (it.t17tries || 0) + 1 } : SITE === "usps" ? { blank: (it.blank || 0) + 1 } : { tries: (it.tries || 0) + 1 })) });
   }
   // wait until EVERY number of the batch has its status (or the time limit), then hand the results in
   // 420 + ZIP + USPS number (420891359261290…): Track123 sometimes answers for the number WITHOUT the "420 + ZIP"
@@ -1011,6 +1089,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     // build the results
     const screen = screenStatuses(), dates = screenDates();
     const writes = [], counts = {}, unresolved = [];
+    let nfAgain = 0, nf17 = 0;
     let noStatus = 0;     // numbers Track123 showed nothing for (not the "Not found → try auto-detect" ones)
     const rowsByTn = new Map();
     b.items.forEach((it) => { const k = it.tn.toUpperCase(); if (!rowsByTn.has(k)) rowsByTn.set(k, []); rowsByTn.get(k).push(it); });
@@ -1033,14 +1112,21 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       }
       if (!det) { noStatus++; rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: it.code || "", cc: it.cc, ccTried: it.ccTried, autoTried: it.autoTried, tries: (it.tries || 0) + 1 })); continue; }
       // auto-detect said "Not found" and the sheet names a carrier: check it again with that carrier (at the end of the run)
-      if (!b.code && /^not found$/i.test(det) && rowsByTn.get(tn)[0].cc && !rowsByTn.get(tn)[0].ccTried) {
+      if (!job.nonstop && !b.code && /^not found$/i.test(det) && rowsByTn.get(tn)[0].cc && !rowsByTn.get(tn)[0].ccTried) {   // 24/7: no second Track123 try - straight to 17track
         rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: it.cc, cc: it.cc, ccTried: true, autoTried: true, tries: it.tries || 0 }));
         continue;
       }
       // carrier chosen from the sheet but Track123 says "Not found": the sheet's carrier may be wrong - try auto-detect once
-      if (b.code && /^not found$/i.test(det) && !rowsByTn.get(tn)[0].autoTried) {
+      if (!job.nonstop && b.code && /^not found$/i.test(det) && !rowsByTn.get(tn)[0].autoTried) {
         rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", autoTried: true, tries: it.tries || 0 }));
         continue;
+      }
+      // Not found on Track123 -> 17track; if 17track can't find it either the row says "Not found" (red)
+      if (/^not found$/i.test(det)) {
+        const it0 = rowsByTn.get(tn)[0];
+        // USPS numbers: 17track won't show them without a paid account ("Access Restricted") - keep Track123's "Not found"
+        const uspsNo = it0.code === "usps" || it0.cc === "usps" || /^(420\d{5}(\d{4})?)?9[1-5]\d{18,26}$/.test(tn);
+        if (!uspsNo) { nf17++; rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", site: "t17", t17tries: 0 })); continue; }
       }
       counts[det] = (counts[det] || 0) + 1;
       const isDel = /^delivered$/i.test(det);
@@ -1070,7 +1156,8 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     }
     if (!writes.length && apiErrors.length) log(`Track123 said: ${apiErrors[apiErrors.length - 1].msg || apiErrors[apiErrors.length - 1].code}`, "bad");
     const summ = Object.entries(counts).sort((a, c) => c[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ");
-    log(`Rows ${rowsOf(b)}${b.code ? ` (${b.code})` : ""}: ${summ || "no statuses"}${unresolved.length ? ` · ${unresolved.length} without a status yet (retried at the end)` : ""}`, unresolved.length ? "warn" : "");
+    const nsN = unresolved.length - nfAgain - nf17;
+    log(`Rows ${rowsOf(b)}${b.code ? ` (${b.code})` : ""}: ${summ || "no statuses"}${nfAgain ? ` · ${nfAgain} Not found - trying again on Track123` : ""}${nf17 ? ` · ${nf17} still Not found - going to 17track` : ""}${nsN > 0 ? ` · ${nsN} without a status yet (retried at the end)` : ""}`, nsN > 0 ? "warn" : "");
     // tell the dispatcher if Track123 pushed back, so it can slow down by itself
     const empty = b.tns.length >= 10 && noStatus > b.tns.length * 0.5;
     // Track123 rate-limit note ("The operation is too frequent and has been restricted") - the bot pauses and lowers tabs
@@ -1110,6 +1197,65 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       out.set(tn, { status: st, head, detail, date: uspsDate(date) });
     });
     return out;
+  }
+  // ---------------- 17track (numbers Track123 said "Not found" twice) ----------------
+  // t.17track.net/en#nums=A,B,… shows one card per number: number, status ("Delivered (7 Days)", "Not found", "Tracking..." while it asks),
+  // then the latest date + event. USPS numbers come back "Access Restricted" (17track wants a paid account) - those are NOT marked red.
+  const T17_MAP = [[/^delivered/i, "Delivered"], [/^in transit/i, "In transit"], [/^info received/i, "Info received"], [/^pick ?up/i, "Available for pickup"],
+    [/^out for delivery/i, "Out for delivery"], [/^undelivered/i, "Failed attempt"], [/^alert/i, "Exception"], [/^expired/i, "Expired"], [/^not found/i, "Not found"]];
+  function cards17() {
+    const m = new Map();
+    document.querySelectorAll('[class*="bg-card"]').forEach((card) => {
+      const lines = (card.innerText || "").split("\n").map((s) => s.trim());
+      const tn = (lines[0] || "").replace(/\s+/g, "").toUpperCase();
+      if (!tn || m.has(tn)) return;
+      const raw = lines.slice(1).find((s) => s) || "";
+      const busy = !raw || /tracking\.\.\.|tracking…|querying/i.test(raw);
+      const st = busy ? "" : ((T17_MAP.find(([re]) => re.test(raw)) || [])[1] || "");
+      const date = (lines.find((s) => /^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}$/.test(s)) || "");
+      const di = date ? lines.indexOf(date) : -1, ev = di >= 0 ? (lines.slice(di + 1).find((s) => s && !/^time of delivery/i.test(s)) || "") : "";
+      m.set(tn, { st, raw, busy, date, ev, restricted: /access restricted|upgrade your account|usage credits/i.test(card.innerText || "") });
+    });
+    return m;
+  }
+  async function track17(b) {
+    bg({ type: "state", state: "tracking" });
+    const t0 = Date.now(); let lastHb = 0, cards = new Map();
+    while (true) {
+      await sleep(1000);
+      if (!job.running) { hideCd(); return false; }
+      if (Date.now() - lastHb > 10000) { lastHb = Date.now(); bg({ type: "hb" }); }
+      cards = cards17();
+      const have = b.tns.filter((t) => { const k = getT(cards, t); return k && !k.busy; }).length;
+      setCd(`17track · rows ${rowsOf(b)} · ${have}/${b.tns.length} answered`);
+      if (have === b.tns.length || harvestNow || Date.now() - t0 > 150000) break;
+    }
+    const writes = [], unresolved = [], counts = {};
+    let red = 0, plainNF = 0;
+    const byTn = new Map();
+    b.items.forEach((it) => { const k = it.tn.toUpperCase(); if (!byTn.has(k)) byTn.set(k, []); byTn.get(k).push(it); });
+    for (const tn of b.tns) {
+      const k = getT(cards, tn), its = byTn.get(tn) || [];
+      if (!k || k.busy || !k.st) { its.forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", site: "t17", t17tries: (it.t17tries || 0) + 1 })); continue; }
+      if (k.st === "Not found") {
+        counts["Not found"] = (counts["Not found"] || 0) + 1;
+        if (k.restricted) {            // 17track won't show it (USPS needs a paid account): keep Track123's "Not found", no red
+          plainNF++; its.forEach((it) => writes.push({ row: it.row, tn: it.tn, status: "Not found", t123: "Not found", st: "Not found", del: false, checked: now(), date: now() }));
+        } else {
+          red++; its.forEach((it) => writes.push({ row: it.row, tn: it.tn, status: "Not found", t123: "Not found (Track123 + 17track)", st: "Not found", del: false, red: true, checked: now(), date: now() }));
+        }
+        continue;
+      }
+      counts[k.st] = (counts[k.st] || 0) + 1;
+      const isDel = k.st === "Delivered";
+      const status = cfg.style === "simple" ? (isDel ? cfg.deliveredText || "Delivered" : cfg.notDeliveredText || "not delivered") : k.st;
+      its.forEach((it) => writes.push({ row: it.row, tn: it.tn, status, t123: "17track: " + k.raw, st: k.st, del: isDel,
+        delivered: isDel ? k.date : "", last: `${k.ev}${k.date ? " (" + k.date + ")" : ""}`.trim(), checked: now(), date: k.date || now() }));
+    }
+    const summ = Object.entries(counts).sort((a, c) => c[1] - a[1]).map(([x, v]) => `${x} ${v}`).join(" · ");
+    log(`17track · rows ${rowsOf(b)}: ${summ || "no answer"}${red ? ` · ${red} → “Not found” (red)` : ""}${plainNF ? ` · ${plainNF} USPS number(s) 17track won't show (kept “Not found”)` : ""}${unresolved.length ? ` · ${unresolved.length} no answer yet (tried again)` : ""}`, unresolved.length ? "warn" : "");
+    await bg({ type: "result", writes, counts, unresolved, signal: {} });
+    return true;
   }
   async function trackUsps(b) {
     bg({ type: "state", state: "tracking" });

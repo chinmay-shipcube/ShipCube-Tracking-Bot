@@ -19,6 +19,8 @@ const RETRY_WAIT = 0;      // a number with no status waits 5 min before its nex
 const BATCH = 100, MAX_TRIES = 5, WRITE_CHUNK = 400, MAX_TABS = 10;
 // USPS rows (Carrier column = USPS / shippo__usps / endicia) are tracked on usps.com, 35 per page
 const USPS_URL = "https://tools.usps.com/go/TrackConfirmAction?tLabels=", USPS_BATCH = 35, USPS_HOME = "https://tools.usps.com/tracking/";
+// 17track: numbers Track123 said "Not found" twice - 40 per page, one tab
+const T17_URL = "https://t.17track.net/en#nums=", T17_BATCH = 40, T17_HOME = "https://t.17track.net/en", T17_MAX = 2;
 
 // ---------------- state (kept in memory, saved so a sleeping service worker picks up where it was) ----------------
 let S = null;
@@ -33,10 +35,11 @@ const fresh = () => ({
   gentle: true, rest: {}, active: 2, cool: { until: 0, level: 0, clean: 0 },   // pacing: pauses + automatic slow-down
   uq: [], upos: 0, utabs: 1, ucool: 0, wsite: {},     // the USPS queue + which site each worker tab is on
   db: false, dbLeft: [], dbSynced: 0, dbAlert: "", dbBusy: false,   // database sync: rows still to write, rows written
+  q17: [], q17pos: 0, uspsOff: false,                 // 17track queue · usps.com switched off for this run (panel switch)
   ucap: 0, ublank: 0, ustop: "", ubudget: 3000,          // USPS pacing: tab ceiling, blank pages in a row, why usps.com was stopped, daily limit
 });
 const canRetry = (x) => (x.tries || 0) < MAX_TRIES && (x.blank || 0) < MAX_BLANK && !(S.ustop && x.site === "usps");
-const qLeft = () => Math.max(0, S.queue.length - S.pos) + (S.ustop ? 0 : Math.max(0, (S.uq || []).length - (S.upos || 0)));
+const qLeft = () => Math.max(0, S.queue.length - S.pos) + (S.ustop ? 0 : Math.max(0, (S.uq || []).length - (S.upos || 0))) + Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
 const rand = (a, b) => a + Math.round(Math.random() * (b - a));
 
 // ---------------- results: totals, "never back from Delivered", problem shipments ----------------
@@ -80,6 +83,7 @@ function guard(writes) {
   if (!S.runCode || !S.guardOn) return writes;
   return writes.filter((w) => {
     const c = S.runCode[w.row];
+    if (c && c[5] && /^not found$/i.test(String(w.st || w.status || ""))) { S.keptNF = (S.keptNF || 0) + 1; return false; }   // keep the status it already had
     if (!c || !c[4] || w.del) return true;
     (S.kept = S.kept || []).push(w.row);
     if ((S.problems = S.problems || []).length < 2000) S.problems.push({ row: w.row, tn: w.tn, st: String(w.st || w.status || ""), date: w.date || "", why: `Was Delivered, now shows “${w.st || w.status}” - kept Delivered` });
@@ -104,7 +108,9 @@ function parkUsps(why) {
   S.ustop = why;
   const n = Math.max(0, (S.uq || []).length - (S.upos || 0)) + S.left.filter((x) => x.site === "usps").length;
   const t123 = S.queue.length > S.pos || Object.values(S.wsite || {}).some((x) => x !== "usps") ? " (Track123 carries on)" : "";
-  log(why === "denied"
+  log(why === "denied" && S.nonstop
+    ? `usps.com answered “Access Denied” - usps.com is stopped for this 24/7 round (Track123 carries on). ${n} USPS row(s) stay as they are; the next round tries usps.com again.`
+    : why === "denied"
     ? `usps.com answered “Access Denied” - it has blocked this PC's internet connection for now. It was still denied after waiting 1 + 2 + 3 hours, so usps.com is stopped for this run. ${n} USPS row(s) stay empty: wait a few hours (best: until tomorrow), check that tools.usps.com opens normally, then run “Only blank” on the Careful speed${t123}.`
     : why === "budget"
     ? `usps.com: today's limit of ${S.ubudget} lookups is reached - stopping usps.com for today. ${n} USPS row(s) stay empty; run “Only blank” tomorrow${t123}.`
@@ -146,7 +152,9 @@ function summary() {
     totals: S.totals, wstate: S.wstate, note: S.note, alert: S.alert, gaveUp: S.gaveUp.length,
     active: S.active, coolUntil: S.cool ? S.cool.until : 0, uactive: S.uactive, utabs: S.utabs, ucool: S.ucool || 0,
     ucap: S.ucap || S.utabs, ustop: S.ustop || "", uday: ubud.day === today() ? ubud.n : 0, ubudget: S.ubudget,
-    canResume: !S.running && qLeft() > 0, startedAt: S.startedAt, finishedAt: S.finishedAt, at: Date.now(),
+    uspsOff: !!S.uspsOff, q17Left: Math.max(0, (S.q17 || []).length - (S.q17pos || 0)),
+    nonstop: !!S.nonstop, nsRoundNo: S.nsRoundNo || 0, nsBetween: !!S.nsBetween, nsNextAt: S.nsNextAt || 0,
+    canResume: !S.running && !S.nonstop && qLeft() > 0, startedAt: S.startedAt, finishedAt: S.finishedAt, at: Date.now(),
   };
 }
 
@@ -424,7 +432,8 @@ function pullRetries(site) {
   if (!mine.length) return;
   const oldest = Math.min(...mine.map((x) => x.leftAt || now));
   if (mine.length < size && now - oldest < 600000) return;
-  const take = mine.slice(0, size);
+  // grouped by carrier: a Track123 page takes ONE carrier, so a mixed list made pages of 1-2 numbers
+  const take = isU ? mine.slice(0, size) : byCarrier(byCarrier(mine).slice(0, size));
   S.left = S.left.filter((x) => !take.includes(x));
   if (isU) S.uq.splice(S.upos, 0, ...take); else S.queue.splice(S.pos, 0, ...take);
   log(`Trying ${take.length} number${take.length > 1 ? "s" : ""} again that had no status yet (rows ${rowsText(take)}).`);
@@ -475,6 +484,7 @@ function trackBatches() {
 const rowsText = (items) => { const r = items.map((x) => x.row); return `${Math.min(...r)}–${Math.max(...r)}`; };
 
 function checkFinish() {
+  if (S.nsBetween || S.nsBusy) return;     // 24/7: between two rounds
   if (!S.running || qLeft() > 0 || Object.keys(S.inflight).length) return;
   const todo0 = S.left.filter(canRetry), nowT = Date.now();
   // as soon as the oldest has waited the full time, take every number that has waited at least a third of it too - otherwise the
@@ -513,6 +523,7 @@ function checkFinish() {
   }
   S.gaveUp = S.left;
   if (S.left.length) log(`Still no status after all tries (left unchanged): sheet rows ${S.left.slice(0, 15).map((x) => x.row).join(", ")}${S.left.length > 15 ? "…" : ""}`, "warn");
+  if (S.keptNF) { log(`Kept the old status on ${S.keptNF} row(s) where the check now said “Not found” (a row that already had a status is never set back to Not found).`, "warn"); S.keptNF = 0; }
   if (S.kept && S.kept.length) log(`Kept “Delivered” on ${S.kept.length} row(s) where the check now showed an earlier status: rows ${S.kept.slice(0, 15).join(", ")}${S.kept.length > 15 ? "…" : ""}`, "warn");
   const probs = S.problems || [];
   chrome.storage.local.set({ [PROB_KEY]: { at: Date.now(), sheet: S.sheetName || "", list: probs } }).catch(() => {});
@@ -521,9 +532,15 @@ function checkFinish() {
   const dur = secs >= 3600 ? `${Math.floor(secs / 3600)} h ${Math.round((secs % 3600) / 60)} min` : secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
   const T = S.totals, perMin = Math.round(T.checked / secs * 60);
   S.doneText = `Did ${T.checked} in ${dur} (${perMin}/min)`;
-  notify(S.scheduled ? "Scheduled tracking run finished" : "ShipCube Tracking Bot - run finished",
+  if (!S.nonstop) notify(S.scheduled ? "Scheduled tracking run finished" : "ShipCube Tracking Bot - run finished",
     `${S.sheetName ? S.sheetName + " · " : ""}Did ${T.checked} in ${dur} · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found${probs.length ? ` · ${probs.length} problem shipment(s)` : ""}${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}`);
   log(`✓ Finished - did ${T.checked} tracking numbers in ${dur} (${perMin} per minute) · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}${S.othersDid ? ` · ${S.othersDid} already done by another PC` : ""}.`, "ok");
+  if (S.nonstop && !S.stopping) {        // 24/7: the tabs stay open, the next round starts by itself
+    S.nsBetween = true; S.finishing = false; S.nsEndChecked = 0; S.nsBetweenAt = Date.now(); S.nsNextAt = Date.now() + Math.max(0, +S.nsBreak || 0) * 60000;   // the break you chose (0 = next round straight away)
+    S.queue = []; S.pos = 0; S.uq = []; S.upos = 0;
+    log(`🔁 24/7: round ${S.nsRoundNo} done (${S.doneText}). ${S.nsBreak > 0 ? `Break of ${S.nsBreak} min - next round at ${new Date(S.nsNextAt).toTimeString().slice(0, 5)}` : "Next round starts now"} (by itself).`, "ok");
+    save(true); return;
+  }
   lightPages([]);
   closeWorkers();
   S.running = false; S.finishing = false; S.note = "Finished ✓ - " + (S.doneText || ""); S.finishedAt = Date.now(); S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.wstate = {};
@@ -611,6 +628,7 @@ function pace(w, sig, tookAt) {
     S.rest[w] = Date.now() + rand(P.lo * 1000, P.hi * 1000);   // time between usps.com pages (the pace you chose), different every time
     if (sig.denied) {                                          // "Access Denied": a real block. No reloads - wait it out, then try ONE page
       if (tookAt && tookAt < (S.usince || 0)) return;        // another tab's page from before the pause: already counted
+      if (S.nonstop) { parkUsps("denied"); return; }          // 24/7: Access Denied = usps.com stops for this round, Track123 carries on
       const k = (S.udenied = (S.udenied || 0) + 1), DEN_MIN = [60, 120, 180];
       if (k > DEN_MIN.length) { parkUsps("denied"); return; }  // still denied after 6 hours of waiting: stop usps.com for this run
       const mins = DEN_MIN[k - 1];
@@ -697,7 +715,7 @@ async function replaceWorker(w, home) {
 // a worker tab that stops talking to the bot (page never loaded, site hung, tab frozen) is brought back:
 //   1st: opened fresh (like typing the address again)  2nd: replaced by a brand-new tab  3rd: its rows are
 //   handed back (tracked again later) and the tab is replaced again. USPS tabs are checked after 35 s, Track123 after 60 s.
-const STALE = { usps: 35000, track: 60000 };
+const STALE = { usps: 35000, track: 60000, t17: 200000 };
 const contact = {};          // worker -> last time its tab talked to the bot (not saved - it's only for the watchdog)
 const touch = (tabId) => { if (S && S.workers && tabId && S.workers[tabId]) contact[S.workers[tabId]] = Date.now(); };
 let fixing = false;
@@ -711,12 +729,13 @@ async function watchdog() {
       const site = (S.wsite || {})[w] || "track", b = S.inflight[w];
       const last = Math.max(contact[w] || 0, b ? b.seen || b.at || 0 : 0, S.startedAt || 0, S.resumedAt || 0);
       if (t - last < STALE[site]) continue;
-      const name = `${site === "usps" ? "USPS tab" : "Tab"} ${w}`, home = site === "usps" ? USPS_HOME : "https://www.track123.com/track";
+      const name = `${site === "usps" ? "USPS tab" : site === "t17" ? "17track tab" : "Tab"} ${w}`, home = site === "usps" ? USPS_HOME : site === "t17" ? T17_HOME : "https://www.track123.com/track";
       const n = (S.fix[w] = (S.fix[w] || 0) + 1);
       contact[w] = t; if (b) b.seen = t;
       if (n >= 3 && b) {          // still nothing: hand the rows back so other tabs / a later round do them
         delete S.inflight[w];
-        b.items.forEach((x) => {
+        if (site === "t17") b.items.forEach((x) => q17Add(Object.assign({}, x, { t17tries: (x.t17tries || 0) + 1 })));
+        else b.items.forEach((x) => {
           const y = Object.assign({}, x, site === "usps" ? { blank: (x.blank || 0) + 1 } : { tries: (x.tries || 0) + 1 });
           S.left = S.left.filter((z) => z.row !== y.row); S.left.push(y);
         });
@@ -743,7 +762,41 @@ async function watchdog() {
   } finally { fixing = false; }
 }
 setInterval(() => { ready.then(watchdog); }, 15000);
-try { chrome.alarms.create("sctrk_watch", { periodInMinutes: 0.5 }); chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_watch") ready.then(watchdog); }); } catch {}
+try { chrome.alarms.create("sctrk_watch", { periodInMinutes: 0.5 }); chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_watch") { ready.then(watchdog); ready.then(nsTick); } }); } catch {}
+
+// ---------------- 24/7 mode: the whole sheet in rounds, every row once per round, new rows picked up within ~5 min ----------------
+const NS_KEY = "sctrk_nsmsg", NS_MIN_ROUND = 0, NS_NEWROWS = 5 * 60000;
+async function nsMsg() { try { return (await chrome.storage.local.get(NS_KEY))[NS_KEY] || null; } catch { return null; } }
+async function nsTick() {
+  if (!S || !S.running || !S.nonstop || S.paused || S.stopping || S.nsBusy) return;
+  const t = Date.now();
+  if (S.nsBetween) {
+    const m = await nsMsg(); if (!m) return;
+    // the round is done: first new rows at the bottom (if no To row is set) - they are tracked now (also during the break,
+    // checked every 5 min), THEN the next round starts when the break is over
+    if (!+m.to && S.nsLast && (!S.nsEndChecked || t - (S.nsChecked || 0) >= NS_NEWROWS)) {
+      S.nsEndChecked = 1;
+      S.nsBusy = 1; S.nsAdded = 0;
+      try { await startRun(Object.assign({}, m, { rerange: true, append: true, from: String(S.nsLast + 1), to: "", dir: 1 })); } catch {} finally { S.nsBusy = 0; }
+      S.nsChecked = Date.now();
+      if (S.nsAdded > 0) { S.nsBetween = false; S.swept = false; save(true); kickAll(); return; }
+    }
+    if (t < (S.nsNextAt || 0)) return;          // the break between rounds isn't over yet
+    S.nsBusy = 1;
+    try {
+      S.nsBetween = false; S.nsRoundNo = (S.nsRoundNo || 1) + 1; S.round = 1; S.left = []; S.gaveUp = []; S.swept = false; S.sweeping = false;
+      S.totals = { checked: 0, delivered: 0, notDelivered: 0, notFound: 0 }; S.startedAt = t; S.total = 0; S.nsChecked = t;
+      S.ustop = S.uspsOff ? "off" : ""; S.q17 = []; S.q17pos = 0; S.udenied = 0; S.ublocks = 0; S.ublank = 0; S.ucool = 0; S.problems = []; S.kept = [];
+      await startRun(Object.assign({}, m, { rerange: true, nsRound: true }));
+    } finally { S.nsBusy = 0; save(true); }
+    return;
+  }
+  if (t - (S.nsChecked || 0) < NS_NEWROWS || !S.nsLast) return;
+  S.nsChecked = t;
+  const m = await nsMsg(); if (!m || +m.to) return;      // a To row is set: no new rows beyond it
+  S.nsBusy = 1;
+  try { await startRun(Object.assign({}, m, { rerange: true, append: true, from: String(S.nsLast + 1), to: "", dir: 1 })); } catch {} finally { S.nsBusy = 0; }
+}
 
 // USPS tabs opened only when they're needed (Track123-first: for the numbers Track123 couldn't find)
 let openingUsps = false;
@@ -762,6 +815,67 @@ async function ensureUspsTabs() {
     }
     S.uactive = need; lightAll(); save(true);
   } finally { openingUsps = false; }
+}
+
+// ---------------- 17track queue + its tab ----------------
+const nowStr = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+// a number for 17track; after T17_MAX tries without an answer it keeps Track123's "Not found" (no red - 17track never really said so)
+function q17Add(x) {
+  if (!S.q17) { S.q17 = []; S.q17pos = 0; }
+  if ((x.t17tries || 0) >= T17_MAX) {
+    const w = { row: x.row, tn: x.tn, status: "Not found", t123: "Not found", st: "Not found", del: false, checked: nowStr(), date: nowStr() };
+    addTotal("Not found"); S.buffer.push(...guard([w])); return;
+  }
+  if (S.q17.slice(S.q17pos).some((y) => y.row === x.row)) return;
+  S.q17.push({ row: x.row, tn: x.tn, code: "", site: "t17", t17tries: x.t17tries || 0 });
+  ensure17Tab();
+}
+let opening17 = false;
+const track123Left = () => Math.max(0, S.queue.length - S.pos) + S.left.filter((x) => x.site !== "usps" && canRetry(x)).length
+  + Object.keys(S.inflight).filter((k) => ((S.wsite || {})[k] || "track") === "track").length;
+async function ensure17Tab() {
+  if (opening17 || !S.running || Object.values(S.wsite || {}).includes("t17")) return;
+  if (track123Left() > 0) return;      // the Not found numbers are collected first - 17track opens at the END, when Track123 is done
+  opening17 = true;
+  try {
+    const id = await newTab(T17_HOME), w = Math.max(0, ...Object.values(S.workers || {})) + 1;
+    S.workers[id] = w; S.wsite[w] = "t17"; S.wstate[w] = { state: "starting", rows: "", n: 0, at: Date.now(), site: "t17" };
+    chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});
+    log("Opened a 17track tab for the numbers Track123 couldn't find twice.");
+    lightAll(); save(true); kick(id);
+  } catch {} finally { opening17 = false; }
+}
+function nextBatch17() {
+  const items = [], seen = new Set();
+  while ((S.q17pos || 0) < (S.q17 || []).length) {
+    const it = S.q17[S.q17pos], k = it.tn.toUpperCase();
+    if (!seen.has(k) && seen.size >= T17_BATCH) break;
+    seen.add(k); items.push(it); S.q17pos++;
+  }
+  if (!items.length) return null;
+  return { items, tns: [...seen], url: T17_URL + [...seen].map(encodeURIComponent).join(","), code: "", site: "t17" };
+}
+// usps.com switch (panel, also during a run): Off = the USPS rows still waiting go to Track123, the usps.com tabs close; On = usps.com starts again
+async function setUsps(on) {
+  S.uspsOff = !on;
+  if (!S.running) { save(true); return; }
+  if (!on) {
+    const rest = (S.uq || []).slice(S.upos || 0).concat(S.left.filter((x) => x.site === "usps"));
+    S.left = S.left.filter((x) => x.site !== "usps");
+    S.uq = (S.uq || []).slice(0, S.upos || 0);
+    S.total = Math.max(0, (S.total || 0) - rest.length);       // left for the USPS run - never sent to Track123
+    S.ustop = "off";
+    for (const [tid, w] of Object.entries(S.workers || {})) if ((S.wsite || {})[w] === "usps" && !S.inflight[w]) {
+      delete S.workers[tid]; delete S.wstate[w]; delete S.wsite[w]; chrome.tabs.remove(+tid).catch(() => {});
+    }
+    log(`usps.com switched OFF - ${rest.length} USPS row${rest.length === 1 ? "" : "s"} still waiting are left as they are for the USPS run; the usps.com tabs close.`, "warn");
+    save(true); kickAll();
+  } else {
+    S.ustop = ""; S.udenied = 0; S.ucool = 0; S.ublocks = 0; S.ublank = 0;
+    log("usps.com switched ON - USPS rows go to usps.com again (new rows and the next 24/7 round).", "ok");
+    if ((S.uq || []).length > (S.upos || 0)) ensureUspsTabs();
+    save(true);
+  }
 }
 
 // ---------------- job finished: close the bot's tabs (and its own window) ----------------
@@ -872,13 +986,15 @@ async function startRun(m, sender) {
   if (S.running && !m.rerange) return { ok: false, error: "Already running" };
   const rr = !!m.rerange && S.running;          // new range while the run goes on: the tabs keep working
   if (m.rerange && !rr) return { ok: false, error: "Not running" };
+  const app = rr && !!m.append, nr = rr && !!m.nsRound;     // 24/7: app = new rows at the bottom, nr = the next round over the whole sheet
   const keepLog = !rr && m.resume && S.queue.length > S.pos;
   if (!keepLog) {
     const old = S;
     if (rr) {
       S.req = Object.assign({}, m.req, { base: Object.assign({}, m.req.base, { ensureChecked: !!(S.req && S.req.base && S.req.base.ensureChecked) }) });
-      S.sheetName = m.sheetName || S.sheetName; S.rangeText = m.rangeText || "";
-      log(`↻ New range: ${S.rangeText} - reading the rows (the tabs keep working)…`);
+      S.sheetName = m.sheetName || S.sheetName; if (!app) S.rangeText = m.rangeText || "";
+      if (nr) log(`🔁 24/7 round ${S.nsRoundNo} - reading the whole sheet…`);
+      else if (!app) log(`↻ New range: ${S.rangeText} - reading the rows (the tabs keep working)…`);
     } else {
     S = fresh(); S.winId = old.winId || null;      // keep using the bot's window
     S.req = m.req; S.mode = m.mode; S.db = !!(m.db && await dbCfg()); S.tabs = m.mode === "manual" ? 1 : Math.max(1, Math.min(MAX_TABS, +m.tabs || 2));
@@ -886,6 +1002,8 @@ async function startRun(m, sender) {
     if (m.fresh > 0) S.req = Object.assign({}, S.req, { base: Object.assign({}, S.req.base, { ensureChecked: true }) });
     S.sheetName = m.sheetName || ""; S.sheetId = m.sheetId || ""; S.rangeText = m.rangeText || "";
     S.running = true; S.startedAt = Date.now(); S.note = "";
+    S.nonstop = !!m.nonstop; S.nsBreak = Math.max(0, +m.nsBreak || 0); S.uspsOff = !!m.uspsOff; S.q17 = []; S.q17pos = 0; S.nsRoundNo = 1; S.nsBetween = false; S.nsChecked = Date.now();
+    if (S.nonstop) chrome.storage.local.set({ [NS_KEY]: Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }) }).catch(() => {});
     S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
     save(true);
     log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
@@ -893,7 +1011,9 @@ async function startRun(m, sender) {
     const r = await readRange(m);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
     if (!S.running) return { ok: true };                 // stopped meanwhile
-    if (!r.ok && rr) { log("New range not applied - sheet error: " + r.error, "bad"); return { ok: false, error: r.error }; }
+    if (!r.ok && app) return { ok: false, error: r.error };         // no new rows / sheet busy: tried again in 5 min
+    if (app) r.items = (r.items || []).filter((x) => +x.row > (+m.from || 0) - 1);   // the sheet script clamps to its last row - only rows below the old end are new
+    if (!r.ok && rr) { log((nr ? "24/7 round not started - sheet error: " : "New range not applied - sheet error: ") + r.error, "bad"); if (nr) { S.nsBetween = true; S.nsNextAt = Date.now() + 5 * 60000; save(true); } return { ok: false, error: r.error }; }
     if (!r.ok) { S.running = false; S.note = "Sheet error - " + r.error; log("Sheet: " + r.error, "bad"); save(true); return { ok: false, error: r.error }; }
     if (r.broken && r.broken.length) log(`Sheet rows ${r.broken.slice(0, 8).join(", ")}${r.broken.length > 8 ? "…" : ""}: tracking number shows as 9.36E+21 - format the column as Plain text and retype it. Skipped.`, "warn");
     if (r.invalid && r.invalid.length) log(`Skipped sheet rows ${r.invalid.slice(0, 8).join(", ")}${r.invalid.length > 8 ? "…" : ""}: tracking number has characters Track123 doesn't accept (like _ ).`, "warn");
@@ -936,12 +1056,19 @@ async function startRun(m, sender) {
     // otherwise (fast): row order, auto-detect; a number auto-detect can't find is re-checked with its sheet carrier at the end.
     const first = !!(m.carrierFirst || m.onlyNF || m.onlyBNF);
     const list = (r.items || []).filter((x) => VALID_TN.test(x.tn)).map((x) => { const c = pick(x.carrier, x.tn); return first ? { row: x.row, tn: x.tn, code: c, car: x.carrier || "" } : { row: x.row, tn: x.tn, code: "", cc: c, car: x.carrier || "" }; });
+    // two (or three) PCs on the same sheet: each PC takes its own share of the rows (PC 1 = rows 1, 3, 5… of 2) - they never track the same row
+    const pcN = Math.max(1, Math.min(4, +m.pcOf || 1)), pcK = Math.max(1, Math.min(pcN, +m.pcIdx || 1));
+    if (pcN > 1) {
+      const n0 = list.length;
+      for (let i = list.length - 1; i >= 0; i--) if (((list[i].row - 1) % pcN) + 1 !== pcK) list.splice(i, 1);
+      if (!app) log(`This is PC ${pcK} of ${pcN}: ${list.length} of ${n0} rows are this PC's share (the other PC${pcN > 2 ? "s do" : " does"} the rest).`);
+    }
     // "USPS only": the sheet is a USPS sheet - every row goes to usps.com, the Carrier column isn't looked at
     const usRow = m.sites === "usps" ? () => true : (x) => (first ? x.code : x.cc) === "usps";
     // USPS rows: "t123first" = Track123 first, what it can't find goes to usps.com · "site" = straight to usps.com · "t123" = Track123 only
     // "USPS only" = everything goes straight to usps.com (Track123 is never used, whatever the USPS-rows box says)
-    const umode = m.sites === "usps" ? "site" : m.uspsMode || (m.uspsSite === false ? "t123" : "t123first");
-    const isUsps = (x) => umode === "site" && usRow(x);
+    const umode = m.sites === "usps" ? "site" : (rr ? S.uspsOff : m.uspsOff) ? "t123" : m.uspsMode || (m.uspsSite === false ? "t123" : "t123first");
+    const isUsps = (x) => x.nsU ? true : umode === "site" && usRow(x);
     if (umode === "t123first") list.forEach((x) => { if (usRow(x)) { x.usps = true; if (first && !x.code) x.code = "usps"; if (!first) x.cc = x.cc || "usps"; } });
     // "Sites" switch: one Chrome profile can do only the Track123 rows while another profile does only the USPS rows
     const only = m.sites === "track" ? (x) => !usRow(x) : m.sites === "usps" ? usRow : null;
@@ -967,8 +1094,26 @@ async function startRun(m, sender) {
       log(m.sites === "usps" ? `Sites: USPS only - all ${list.length} rows are USPS rows (Carrier column not used).`
         : `Sites: only Track123 rows - ${n0 - list.length} USPS rows left for the other run.`);
     }
+    // 24/7 rules (same as the normal Track123 / USPS runs): USPS rows never go to Track123 - usps.com does them (or, with usps.com
+    // Off, they are left for the USPS run). Rows that already say "Not found" go straight to 17track at the END of the round
+    // (never Track123), and only in round 1 - later rounds leave them alone.
+    const NS = !!(m.nonstop || S.nonstop), nfHold = [];
+    if (NS && m.sites !== "usps") {
+      const stOf = {}; (r.items || []).forEach((x) => { stOf[x.row] = String(x.status == null ? "" : x.status).toLowerCase().trim(); });
+      const uOff = rr ? S.uspsOff : m.uspsOff, later = (S.nsRoundNo || 1) > 1;
+      let nU = 0, nNF = 0, nSkip = 0;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const x = list[i], isU = usRow(x) || !notUsps(x.car || "", x.tn);
+        if (isU) { if (uOff) { list.splice(i, 1); nU++; } else x.nsU = 1; continue; }
+        if (stOf[x.row] === "not found") { list.splice(i, 1); if (later && !app) nSkip++; else { nfHold.push(x); nNF++; } }
+      }
+      if (nU) log(`usps.com is Off: ${nU} USPS row${nU > 1 ? "s" : ""} left as they are for the USPS run (not tracked on Track123).`);
+      if (nNF) log(`${nNF} row${nNF > 1 ? "s" : ""} already say “Not found” - they go to 17track at the end of this round (not Track123).`);
+      if (nSkip) log(`${nSkip} “Not found” row${nSkip > 1 ? "s" : ""} skipped this round (17track already checked them in round 1).`);
+    }
     let rrDone = 0;
-    if (rr) {        // rows already handled in this run (sent to a tab, being tracked, or waiting for a retry) are not queued again
+    const oldQ = app ? S.queue.slice(S.pos) : null, oldU = app ? (S.uq || []).slice(S.upos || 0) : null, oldTotal = S.total || 0;
+    if (rr && !app && !nr) {        // rows already handled in this run (sent to a tab, being tracked, or waiting for a retry) are not queued again
       const hs = new Set();
       S.queue.slice(0, S.pos).forEach((x) => hs.add(x.row)); (S.uq || []).slice(0, S.upos || 0).forEach((x) => hs.add(x.row));
       Object.values(S.inflight || {}).forEach((bt) => (bt.items || []).forEach((x) => hs.add(x.row))); (S.left || []).forEach((x) => hs.add(x.row));
@@ -988,18 +1133,26 @@ async function startRun(m, sender) {
     rest.forEach((x) => { delete x.car; });          // only usps.com rows need the carrier text later - keeps the saved run small
     S.queue = first ? byCarrier(rest) : rest; S.pos = 0;
     S.total = rrDone + S.queue.length + S.uq.length;
+    nfHold.forEach((x) => q17Add({ row: x.row, tn: x.tn, t17tries: 0 })); S.total += nfHold.length;
+    const added = S.queue.length + S.uq.length + nfHold.length;
+    if (app) S.nsAdded = added;
+    if (app) { S.queue = S.queue.concat(oldQ); S.uq = S.uq.concat(oldU); S.total = oldTotal + added; }   // new rows go first, then the rest of the round
+    if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, ...(r.items || []).map((x) => +x.row || 0));
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]
-    if (!rr) S.runCode = {}; S.swept = false; S.sweeping = false;
+    if (!rr || nr) S.runCode = {}; S.swept = false; S.sweeping = false;
     // [code, carrier code, site, usps-first, was Delivered in the sheet]
     const delTxt = String(m.deliveredText || "Delivered").toLowerCase().trim();
     const wasDel = {};
     (r.items || []).forEach((x) => { if (x.status !== undefined) { const t = String(x.status).toLowerCase().trim(); if (t === "delivered" || t === delTxt) wasDel[x.row] = 1; } });
     S.guardOn = (r.items || []).some((x) => x.status !== undefined);
-    S.queue.forEach((x) => { S.runCode[x.row] = [x.code || "", x.cc || "", "track", x.usps ? 1 : 0, wasDel[x.row] || 0]; });
-    S.uq.forEach((x) => { S.runCode[x.row] = ["", "", "usps", 0, wasDel[x.row] || 0]; });
+    // [5] = the row already has a real status (In transit, Info received…): a later "Not found" never replaces it
+    const hadSt = {};
+    (r.items || []).forEach((x) => { const t = String(x.status == null ? "" : x.status).toLowerCase().trim(); if (t && t !== "not found" && t !== "change tracking number") hadSt[x.row] = 1; });
+    S.queue.forEach((x) => { S.runCode[x.row] = [x.code || "", x.cc || "", "track", x.usps ? 1 : 0, wasDel[x.row] || 0, hadSt[x.row] || 0]; });
+    S.uq.forEach((x) => { S.runCode[x.row] = ["", "", "usps", 0, wasDel[x.row] || 0, hadSt[x.row] || 0]; });
     if (!rr) { S.problems = []; S.kept = []; S.scheduled = !!m.scheduled; chrome.storage.local.remove(PROB_KEY).catch(() => {}); }
     if (!S.guardOn && (r.items || []).length) log("Tip: update the sheet script to v14 so rows that already say Delivered are never set back to an earlier status.", "warn");
-    S.rng = { from: r.from, to: r.to, dir: r.dir || (m.dir || 1) };
+    S.rng = app && S.rng ? Object.assign({}, S.rng, { to: Math.max(+S.rng.to || 0, +r.to || 0) || S.rng.to }) : { from: r.from, to: r.to, dir: r.dir || (m.dir || 1) };
     chrome.storage.local.set({ [RC_KEY]: S.runCode });
     if (S.uq.length) log(`USPS: ${S.uq.length} numbers go to usps.com (35 per page, ${S.utabs} tab${S.utabs > 1 ? "s" : ""})${S.queue.length ? " - the rest to Track123" : ""}.`);
     if (m.sites !== "usps") {        // carrier report (not for USPS only - there the carrier isn't used)
@@ -1031,8 +1184,12 @@ async function startRun(m, sender) {
     log(`▶ Continuing - ${qLeft()} numbers left, ${S.tabs} tab${S.tabs > 1 ? "s" : ""}.`);
   }
   if (rr) {
-    S.alert = ""; save(true); kickAll();
-    log(`↻ New range applied: ${S.queue.length + (S.uq || []).length} numbers left to do.`, "ok");
+    S.alert = "";
+    if ((S.uq || []).length > (S.upos || 0) && !S.ustop) ensureUspsTabs();
+    save(true); kickAll();
+    if (app) { if (added) log(`➕ 24/7: ${added} new row${added > 1 ? "s" : ""} found at the bottom of the sheet - added to this round, tracked next.`, "ok"); }
+    else if (nr) log(`🔁 24/7 round ${S.nsRoundNo}: ${S.total} numbers to track (finished rows skipped).`, "ok");
+    else log(`↻ New range applied: ${S.queue.length + (S.uq || []).length} numbers left to do.`, "ok");
     return { ok: true };
   }
   // smart tab count: never more Track123 tabs than there are Track123 pages of work
@@ -1109,7 +1266,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     case "log": log(msg.m, msg.c); reply({ ok: true }); return;
     case "whoami": return go(() => ({ tabId, worker: (S.workers && S.workers[tabId]) || null }));
     case "startRun": return go(() => startRun(msg, sender));
-    case "changeRange": return go(() => startRun(Object.assign({}, msg.m || {}, { rerange: true }), sender));   // new / removed range during a run
+    case "changeRange": return go(async () => {
+      if (S.nonstop && msg.m) {            // 24/7: the next rounds use the new rows too
+        const ns = await nsMsg();
+        if (ns) await chrome.storage.local.set({ [NS_KEY]: Object.assign(ns, { from: msg.m.from || "", to: msg.m.to || "", rangeText: msg.m.rangeText || ns.rangeText }) });
+        S.rangeText = msg.m.rangeText || S.rangeText;
+      }
+      return startRun(Object.assign({}, msg.m || {}, { rerange: true }), sender);
+    });   // new / removed range during a run
     case "stopRun": return go(async () => {   // ■ Stop: write what the tabs already have, end the run, then close every bot tab (⏸ Pause keeps them open)
       if (S.stopping) return { ok: true };
       const was = S.running;
@@ -1131,7 +1295,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         S.stopping = false;
         stopRun(msg.why);
         // ■ Stop = a clean end: nothing is kept to "continue", the button is ▶ Start again (it re-reads the sheet, so rows already written are skipped)
-        S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.left = []; S.total = S.totals ? S.totals.checked : 0; save(true);
+        S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.left = []; S.q17 = []; S.q17pos = 0; S.total = S.totals ? S.totals.checked : 0; save(true);
         const t1 = Date.now();                // wait until everything received is in the sheet (up to 2 min)
         if (S.buffer.length && !S.writing) flush();
         while ((S.buffer.length || S.writing) && Date.now() - t1 < 120000) await new Promise((r) => setTimeout(r, 500));
@@ -1146,6 +1310,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       return { ok: true };
     });
+    case "setBreak": return go(() => {      // 24/7 break between rounds, also during a run
+      S.nsBreak = Math.max(0, +msg.min || 0);
+      if (S.nsBetween) S.nsNextAt = (S.nsBetweenAt || Date.now()) + S.nsBreak * 60000;
+      save(true); return { ok: true };
+    });
+    case "setUsps": return go(async () => { await setUsps(!!msg.on); return { ok: true }; });
+    case "clearLog": return go(async () => { logChain = logChain.then(() => chrome.storage.local.set({ [LOG_KEY]: [] })).catch(() => {}); await logChain; return { ok: true }; });
     case "resetRun": return go(() => { if (!S.running) { const keep = { req: S.req }; S = Object.assign(fresh(), keep); save(true); } return { ok: true }; });
     case "resume": return go(() => {
       if (S.running && S.paused) { S.resumedAt = Date.now(); if (S.pausedBy === "user") log("▶ Resumed."); S.paused = false; S.pausedBy = ""; save(true); kickAll(); }
@@ -1205,6 +1376,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       if (S.paused) return { wait: true };
       const t = Date.now(), site = (S.wsite || {})[w] || "track";
+      if (site !== "t17" && S.q17 && S.q17pos < S.q17.length) ensure17Tab();      // opens only once Track123 has nothing left
+      if (site === "t17") {        // 17track: one tab, its own queue - it starts when Track123 is done with this round
+        if (S.rest && S.rest[w] > t) return { wait: true, why: "rest", until: S.rest[w] };
+        const tLeft = Math.max(0, S.queue.length - S.pos) + S.left.filter((x) => x.site !== "usps" && canRetry(x)).length
+          + Object.keys(S.inflight).filter((k) => ((S.wsite || {})[k] || "track") === "track").length;
+        if (tLeft > 0) return { wait: true, why: "t17wait" };
+        const b17 = nextBatch17();
+        if (!b17) { checkFinish(); return S.running ? { wait: true } : { stop: true }; }
+        S.inflight[w] = Object.assign(b17, { at: Date.now(), seen: Date.now(), reloads: 0 });
+        S.wstate[w] = { state: "tracking", rows: rowsText(b17.items), top: Math.min(...b17.items.map((x) => x.row)), rl: b17.items.map((x) => x.row).sort((p, q) => p - q).join(","), n: b17.tns.length, code: "", site, at: Date.now() };
+        save(); return b17;
+      }
       if (site === "usps") {
         if (S.ustop) return { stop: true };
         if (S.ucool > t) return { wait: true, why: "cool", until: S.ucool };
@@ -1249,7 +1432,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       delete S.inflight[w];
       const hasTrack = Object.values(S.wsite || {}).some((x) => x !== "usps");
       const direct = [];
+      const wsite = (S.wsite || {})[w] || "track";
       (msg.unresolved || []).forEach((x) => {
+        if (x.site === "t17") { q17Add(x); return; }      // Track123 said Not found twice (or 17track didn't answer yet)
         // a usps.com "Awaiting Item" row with no Track123 tab in this run (USPS-only test mode): write the usps.com status as it is
         if (x.xcheck && !hasTrack) { direct.push(x.xcheck); addTotal(x.xcheck.st); return; }
         S.left = S.left.filter((y) => y.row !== x.row); x.leftAt = Date.now(); S.left.push(x);
@@ -1261,7 +1446,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       Object.entries(msg.counts || {}).forEach(([k, v]) => { addTotal(k, v); ctrAdd(cSite, k, v); });
       S.wstate[w] = { state: "done", rows: "", n: 0, at: Date.now(), site: (S.wsite || {})[w] || "track" };
       if (S.fix) S.fix[w] = 0;             // this tab works again
-      if (!S.stopping) pace(w, msg.signal || {}, tookAt);     // while stopping: no rests / fresh tabs
+      if (!S.stopping && wsite !== "t17") pace(w, msg.signal || {}, tookAt);     // while stopping: no rests / fresh tabs
       if (S.mode === "manual") { S.paused = true; S.pausedBy = "manual"; }
       save(); flush(); checkFinish();
       return { ok: true };

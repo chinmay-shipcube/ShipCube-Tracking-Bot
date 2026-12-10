@@ -1,6 +1,6 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v17)
- * LAST UPDATED: 2026-12-03 18:40 IST (v17 - "visible": the bot opens the first row of a batch that your filter does not hide)
+ * ShipCube Tracking Bot -> Google Sheet   (v18)
+ * LAST UPDATED: 2026-12-10 17:30 IST (v18 - red Status cell for "change tracking number"; the red goes away when a real status is written)
  * Paste this whole file into your sheet: Extensions > Apps Script (replace everything), Save,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone) and copy the link.
  * Updating later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy (link stays the same).
@@ -276,7 +276,7 @@ function update_(sh, map, firstRow, lastRow, data) {
   if (items.some(function (it) { return it.date; })) ensureDateColumn_(sh, map);
   if (data.ensureChecked && items.length) ensureColumn_(sh, map, 'checked', 'Checked On');
   let written = 0, moved = 0;
-  const missing = [];
+  const missing = [], reds = {}, plain = {};   // v18: rows whose Status cell turns red / gets a normal status
   // FAST (v12): read only the rows this write touches; the whole tracking column only if a number moved
   let index = {}, tnOfRow = {};
   const readRows_ = function (a, b) {
@@ -313,6 +313,7 @@ function update_(sh, map, firstRow, lastRow, data) {
       put(r, 'lastUpdate', it.last);
       put(r, 'checked', it.checked);
       put(r, 'date', it.date);
+      if (it.red) reds[r] = 1; else { plain[r] = 1; delete reds[r]; }
       written++;
     });
   });
@@ -336,8 +337,19 @@ function update_(sh, map, firstRow, lastRow, data) {
       });
     }
   });
+  // v18: "change tracking number" -> red Status cell; a row that gets a normal status again loses the bot's red
+  const RED = '#ff0000', sc = map.cols.status;
+  const redCells = Object.keys(reds).map(function (r) { return colLetter_(sc) + r; });
+  for (let k = 0; k < redCells.length; k += 400) sh.getRangeList(redCells.slice(k, k + 400)).setBackground(RED);
+  const pl = Object.keys(plain).map(Number).sort(function (a, b) { return a - b; });
+  if (pl.length) {
+    const lo = pl[0], hi = pl[pl.length - 1];
+    const bgs = sh.getRange(lo, sc, hi - lo + 1, 1).getBackgrounds();
+    const clear = pl.filter(function (r) { return String(bgs[r - lo][0]).toLowerCase() === RED; }).map(function (r) { return colLetter_(sc) + r; });
+    for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
+  }
   SpreadsheetApp.flush();
-  return { ok: true, written: written, moved: moved, missing: missing };
+  return { ok: true, written: written, moved: moved, missing: missing, v: 18 };
 }
 
 // "2026-10-21 15:34" -> minutes (null if it isn't a date)
