@@ -1,6 +1,6 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v21)
- * LAST UPDATED: 2026-12-10 20:10 IST (v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
+ * ShipCube Tracking Bot -> Google Sheet   (v22)
+ * LAST UPDATED: 2026-12-11 10:30 IST (v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
  *
  * NEW IN v19
  *   1) "Status History" column (added by itself): every time a row's status CHANGES one line is added, e.g.
@@ -153,7 +153,7 @@ function doPost(e) {
       const found = {};
       Object.keys(map.cols).forEach(function (f) { found[f] = colLetter_(map.cols[f]) + ' = ' + map.names[f]; });
       if (!map.cols.date && map.cols.status) found.date = colLetter_(sh.getLastColumn() + 1) + ' = Date (will be added)';
-      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 21 });
+      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 22 });
     }
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
@@ -202,7 +202,6 @@ function next_(sh, map, firstRow, lastRow, data) {
   const n = hi - lo + 1;
   const tns = sh.getRange(lo, map.cols.tracking, n, 1).getDisplayValues();
   const sts = sh.getRange(lo, map.cols.status, n, 1).getDisplayValues();
-  const dts = data.action === 'list' && map.cols.date ? sh.getRange(lo, map.cols.date, n, 1).getDisplayValues() : null;   // v20: Status Date, for the "USPS · no date" run
   const cars = data.action === 'list' && map.cols.carrier ? sh.getRange(lo, map.cols.carrier, n, 1).getDisplayValues() : null;   // the bot picks the carrier on Track123
   // "Skip rows checked in the last N hours": compare the Checked On cell with the bot's clock (both as text, so time zones don't matter)
   const freshH = +data.fresh || 0;
@@ -233,9 +232,9 @@ function next_(sh, map, firstRow, lastRow, data) {
     if (!uniq[key] && nUniq >= limit) { full = true; nextRow = r; remaining++; continue; }
     if (!uniq[key]) { uniq[key] = true; nUniq++; }
     // v14: 'list' also sends the current Status, so the bot never sets a Delivered row back to an earlier status
-    items.push(data.action === 'list' ? { row: r, tn: tn, carrier: cars ? String(cars[i][0]).trim() : '', status: String(sts[i][0]), date: dts ? String(dts[i][0]).trim() : undefined } : { row: r, tn: tn, status: String(sts[i][0]) });
+    items.push(data.action === 'list' ? { row: r, tn: tn, carrier: cars ? String(cars[i][0]).trim() : '', status: String(sts[i][0]) } : { row: r, tn: tn, status: String(sts[i][0]) });
   }
-  return Object.assign(base, { items: items, nextRow: nextRow, remaining: remaining, broken: broken, invalid: invalid, skipped: skipped, skippedFresh: skippedFresh, freshApplied: freshH > 0, freshNoColumn: freshH > 0 && !map.cols.checked, onlyApplied: true, blankApplied: true, dateApplied: !!dts, done: !items.length });
+  return Object.assign(base, { items: items, nextRow: nextRow, remaining: remaining, broken: broken, invalid: invalid, skipped: skipped, skippedFresh: skippedFresh, freshApplied: freshH > 0, freshNoColumn: freshH > 0 && !map.cols.checked, onlyApplied: true, blankApplied: true, done: !items.length });
 }
 
 /** Write statuses. Each item: { row, tn, status, t123, delivered, last, checked } */
@@ -353,8 +352,12 @@ function update_(sh, map, firstRow, lastRow, data) {
         const nw = newSt[r];
         if (/^not found$/i.test(nw)) return;
         const old = oldSt[r] || '';
-        if (old.toLowerCase() === nw.toLowerCase()) return;          // no change - nothing is added
         let h = oldH[r] || '';
+        // v22: compare with the LAST status in the history (not the cell): a "Not found" in between, or a blank, must not make the same status look new
+        const lastLine = h ? h.split('\n').pop() : '';
+        const lm = lastLine.match(/^(.*) - (?:\d{2}\/\d{2}\/\d{2} \d{2}:\d{2}|earlier)$/);
+        const lastSt = lm ? lm[1].trim() : '';
+        if ((lastSt || old).toLowerCase() === nw.toLowerCase()) return;   // same status again - nothing is added
         if (!h && old && !/^not found$/i.test(old)) h = old + ' - earlier';   // row had a status before the history existed
         put(r, 'history', (h ? h + '\n' : '') + nw + ' - ' + stamp);
       });
@@ -392,7 +395,7 @@ function update_(sh, map, firstRow, lastRow, data) {
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { ok: true, written: written, moved: moved, missing: missing, v: 21 };
+  return { ok: true, written: written, moved: moved, missing: missing, v: 22 };
 }
 
 // "2026-10-21 15:34" -> minutes (null if it isn't a date)

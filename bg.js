@@ -542,6 +542,7 @@ function checkFinish() {
   log(`✓ Finished - did ${T.checked} tracking numbers in ${dur} (${perMin} per minute) · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}${S.othersDid ? ` · ${S.othersDid} already done by another PC` : ""}.`, "ok");
   if (S.nonstop && !S.stopping) {        // 24/7: the tabs stay open, the next round starts by itself
     S.nsBetween = true; S.finishing = false; S.nsEndChecked = 0; S.nsBetweenAt = Date.now(); S.nsNextAt = Date.now() + Math.max(0, +S.nsBreak || 0) * 60000;   // the break you chose (0 = next round straight away)
+    if (!(+S.nsBreak > 0)) setTimeout(() => { nsTick().catch(() => {}); }, 1000);   // no break: do not wait for the 30 s alarm - new rows are checked and the next round starts at once
     S.queue = []; S.pos = 0; S.uq = []; S.upos = 0;
     log(`🔁 24/7: round ${S.nsRoundNo} done (${S.doneText}). ${S.nsBreak > 0 ? `Break of ${S.nsBreak} min - next round at ${new Date(S.nsNextAt).toTimeString().slice(0, 5)}` : "Next round starts now"} (by itself).`, "ok");
     save(true); return;
@@ -1009,9 +1010,9 @@ async function startRun(m, sender) {
     S.running = true; S.startedAt = Date.now(); S.note = "";
     S.nonstop = !!m.nonstop; S.nsBreak = Math.max(0, +m.nsBreak || 0); S.uspsOff = !!m.uspsOff; S.q17 = []; S.q17pos = 0; S.nsRoundNo = 1; S.nsBetween = false; S.nsChecked = Date.now();
     if (S.nonstop) chrome.storage.local.set({ [NS_KEY]: Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }) }).catch(() => {});
-    S.onlyKind = m.onlyUsNoDate ? "usnd" : m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
+    S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
     save(true);
-    log(`▶ ${m.onlyUsNoDate ? "USPS rows with no Status Date · " : m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
+    log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
     }
     const r = await readRange(m);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
@@ -1028,12 +1029,6 @@ async function startRun(m, sender) {
     if (m.onlyNF && !r.onlyApplied) {          // older script: it doesn't know the "only Not found" filter
       if ((r.items || []).every((x) => x.status !== undefined)) r.items = r.items.filter((x) => /^not found$/i.test(String(x.status).trim()));
       else { S.running = false; S.note = "Update the sheet script for the Not found run"; log("The 'Only Not found' run needs the new sheet script - paste it and deploy a new version, then try again.", "bad"); save(true); return { ok: false, error: S.note }; }
-    }
-    if (m.onlyUsNoDate) {                       // TEMPORARY "USPS · no date": rows whose Status Date cell is empty (USPS is picked below by the Carrier column)
-      if (!r.dateApplied) { S.running = false; S.note = "Update the sheet script (v20) for the USPS · no date run"; log("“USPS · no date” needs sheet script v20 and a “Status Date” column - paste Tracking_Sheet_Script.gs.txt into Apps Script and deploy a new version, then try again.", "bad"); save(true); return { ok: false, error: S.note }; }
-      const n0 = (r.items || []).length;
-      r.items = (r.items || []).filter((x) => !String(x.date || "").trim());
-      log(`USPS · no date: ${r.items.length} of ${n0} rows have an empty Status Date (Delivered / Expired already skipped).`);
     }
     if (m.onlyBNF) {                            // "Blank + Not found": keep rows whose Status is empty or says Not found
       if ((r.items || []).every((x) => x.status !== undefined)) {
@@ -1079,11 +1074,6 @@ async function startRun(m, sender) {
     // USPS rows: "t123first" = Track123 first, what it can't find goes to usps.com · "site" = straight to usps.com · "t123" = Track123 only
     // "USPS only" = everything goes straight to usps.com (Track123 is never used, whatever the USPS-rows box says)
     const umode = m.sites === "usps" ? "site" : (rr ? S.uspsOff : m.uspsOff) ? "t123" : m.uspsMode || (m.uspsSite === false ? "t123" : "t123first");
-    if (m.onlyUsNoDate) {                       // keep only the USPS rows (Carrier column: usps / endicia / shippo usps…)
-      const n0 = list.length;
-      for (let i = list.length - 1; i >= 0; i--) if (!usRow(list[i])) list.splice(i, 1);
-      log(`USPS · no date: ${list.length} of ${n0} rows are USPS rows.${list.length ? "" : " (needs “Use the Carrier column” on)"}`);
-    }
     const isUsps = (x) => x.nsU ? true : umode === "site" && usRow(x);
     if (umode === "t123first") list.forEach((x) => { if (usRow(x)) { x.usps = true; if (first && !x.code) x.code = "usps"; if (!first) x.cc = x.cc || "usps"; } });
     // "Sites" switch: one Chrome profile can do only the Track123 rows while another profile does only the USPS rows
