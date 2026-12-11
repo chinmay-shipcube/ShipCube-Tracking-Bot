@@ -586,8 +586,9 @@
     panel.querySelectorAll("[data-what]").forEach((b) => b.onclick = async () => { cfg.onlyNF = b.dataset.what === "nf"; cfg.onlyBlank = b.dataset.what === "blank"; cfg.onlyBNF = b.dataset.what === "bnf"; await saveCfg(); await bg({ type: "resetRun" }); render(); });
     const rangeChanged = async () => {
       cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
-      if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;     // 100 → 1 is reverse by itself
-      else cfg.reverse = false;            // a box was emptied: back to top → bottom (⇅ Reverse turns it on again)
+      if (cfg.from && cfg.to) { cfg.reverse = +cfg.from > +cfg.to; cfg.revAuto = true; }     // 100 → 1 is reverse by itself
+      else if (cfg.revAuto) { cfg.reverse = false; cfg.revAuto = false; }   // a box was emptied after a 100 → 1 range: back to top → bottom
+      // (a Reverse you switched on yourself with the ⇅ button is never switched off by typing a From row)
       await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render();
     };
     // during a run: apply / remove the range - the bot re-reads the sheet, skips rows it already did, the tabs keep working
@@ -615,7 +616,7 @@
     $('[data-a="rev"]').onclick = async () => {
       const fi = $('[data-a="from"]'), ti = $('[data-a="to"]');
       if (cleanRow(fi.value) && cleanRow(ti.value)) { const f = fi.value; fi.value = ti.value; ti.value = f; await rangeChanged(); }
-      else { cfg.reverse = !cfg.reverse; await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render(); }
+      else { cfg.reverse = !cfg.reverse; cfg.revAuto = false; await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render(); }
       log(`Reverse ${isReverse() ? "ON" : "OFF"}: ${describeRange()}`);
     };
     const us = $('[data-a="usesel"]');
@@ -895,7 +896,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     if (job.running) return;
     if (!cfg.url && !savedSheets().some((x) => x.url)) { log("Set up the Google Sheet first: ⚙ Settings > Google Sheet.", "bad"); openSettings("sheet"); return; }
     cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
-    if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;
+    if (cfg.from && cfg.to) { cfg.reverse = +cfg.from > +cfg.to; cfg.revAuto = true; }
     if (job.canResume && !canCont()) { await bg({ type: "resetRun" }); job = Object.assign({}, job, { canResume: false, left: 0 }); }   // new rows typed: start fresh, don't continue the old range
     const c = chosenSheet();
     if (c.page && looksExcel()) { log("This is an Excel (.xlsx) file - the bot can't write into it. Use File > Save as Google Sheets and start the bot on the new Google Sheet.", "bad"); return; }
