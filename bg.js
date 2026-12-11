@@ -165,6 +165,9 @@ function summary() {
 
 // ---------------- shared log (only the background writes it, so no line is ever lost) ----------------
 let logChain = Promise.resolve();
+// Math.max(...list) / Math.min(...list) crash with "Maximum call stack size exceeded" on a very long list (100k+ rows) - these loop instead
+const maxOf = (a) => { let m = -Infinity; for (let i = 0; i < a.length; i++) if (a[i] > m) m = a[i]; return m; };
+const minOf = (a) => { let m = Infinity; for (let i = 0; i < a.length; i++) if (a[i] < m) m = a[i]; return m; };
 function log(m, c) {
   const line = { t: new Date().toTimeString().slice(0, 8), m: String(m), c: c || "" };
   logChain = logChain.then(async () => {
@@ -221,7 +224,7 @@ async function readRange(o) {
   for (let i = 0; i < 1000; i++) {
     r = await sheetCall("next", Object.assign({ limit: 100, cursor }, ask));
     if (!r.ok) return r;
-    all.items.push(...(r.items || [])); all.broken.push(...(r.broken || [])); all.invalid.push(...(r.invalid || [])); all.skipped += r.skipped || 0;
+    all.items = all.items.concat(r.items || []); all.broken = all.broken.concat(r.broken || []); all.invalid = all.invalid.concat(r.invalid || []); all.skipped += r.skipped || 0;
     Object.assign(all, { from: r.from, to: r.to, dir: r.dir });
     if (!r.items || !r.items.length || !(r.remaining > 0)) break;
     cursor = r.nextRow; ask.from = r.from; ask.to = r.to;
@@ -435,7 +438,7 @@ function pullRetries(site) {
   const isU = site === "usps", size = isU ? USPS_BATCH : BATCH, now = Date.now();
   const mine = S.left.filter((x) => (x.site === "usps") === isU && canRetry(x) && now - (x.leftAt || 0) >= RETRY_WAIT);
   if (!mine.length) return;
-  const oldest = Math.min(...mine.map((x) => x.leftAt || now));
+  const oldest = minOf(mine.map((x) => x.leftAt || now));
   if (mine.length < size && now - oldest < 600000) return;
   // grouped by carrier: a Track123 page takes ONE carrier, so a mixed list made pages of 1-2 numbers
   const take = isU ? mine.slice(0, size) : byCarrier(byCarrier(mine).slice(0, size));
@@ -497,7 +500,7 @@ function checkFinish() {
   const ripe = todo0.some((x) => nowT - (x.leftAt || 0) >= RETRY_WAIT);
   const todo = todo0.filter((x) => nowT - (x.leftAt || 0) >= (ripe ? RETRY_WAIT / 3 : RETRY_WAIT));
   if (todo0.length && !todo.length) {     // all of them tried a moment ago: give Track123 time to finish asking the carriers
-    S.retryAt = Math.min(...todo0.map((x) => (x.leftAt || 0) + RETRY_WAIT));
+    S.retryAt = minOf(todo0.map((x) => (x.leftAt || 0) + RETRY_WAIT));
     if (!S.retryLogged) { S.retryLogged = 1; log(`${todo0.length} number${todo0.length > 1 ? "s" : ""} had no status yet - waiting ${Math.ceil((S.retryAt - nowT) / 60000)} min so Track123 can finish asking the carriers, then trying them again.`, "warn"); }
     return;
   }
@@ -1144,7 +1147,7 @@ async function startRun(m, sender) {
     const added = S.queue.length + S.uq.length + nfHold.length;
     if (app) S.nsAdded = added;
     if (app) { S.queue = S.queue.concat(oldQ); S.uq = S.uq.concat(oldU); S.total = oldTotal + added; }   // new rows go first, then the rest of the round
-    if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, ...(r.items || []).map((x) => +x.row || 0));
+    if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, maxOf((r.items || []).map((x) => +x.row || 0)));
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]
     if (!rr || nr) S.runCode = {}; S.swept = false; S.sweeping = false;
     // [code, carrier code, site, usps-first, was Delivered in the sheet]
