@@ -480,6 +480,26 @@ function nextBatch(site, max) {
   return { items, tns: [...seen], url, code };
 }
 // how many Track123 pages the queue still needs (a page = up to 100 numbers, one carrier per page - same rule as nextBatch)
+// 24/7: the first part had little work, so fewer Track123 tabs were opened - a later part / round with more work opens the rest
+async function topUpTrackTabs() {
+  if (!S.running || S.stopping) return;
+  const wanted = Math.max(1, Math.min(MAX_TABS, +S.tabsWanted || +S.tabs || 1));
+  const cur = Object.entries(S.workers || {}).filter(([, w]) => ((S.wsite || {})[w] || "track") === "track" && !(S.retire || {})[w]).length;
+  const want = Math.min(wanted, Math.max(1, trackBatches()));
+  if (want <= cur) return;
+  S.tabs = want; S.active = Math.max(S.active || 0, want);
+  let next = Math.max(0, ...Object.values(S.workers || {}).map(Number)) + 1;
+  const ids = [];
+  for (let k = 0; k < want - cur; k++) {
+    const id = await newTab("https://www.track123.com/track"), w = next++;
+    S.workers[id] = w; S.wsite[w] = "track"; S.wstate[w] = { state: "starting", rows: "", n: 0, at: Date.now(), site: "track" };
+    chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});
+    ids.push(id);
+  }
+  lightAll();
+  log(`More work now - Track123 tabs: ${cur} → ${want}.`, "ok");
+  save(true); ids.forEach((id) => kick(id));
+}
 function trackBatches() {
   let n = 0, seen = new Set(), code = null;
   for (let i = S.pos; i < S.queue.length; i++) {
@@ -493,6 +513,14 @@ const rowsText = (items) => { const r = items.map((x) => x.row); return `${Math.
 
 function checkFinish() {
   if (S.nsBetween || S.nsBusy) return;     // 24/7: between two rounds
+  if (S.running && S.nonstop) {          // 24/7: fewer than 40 Not found numbers left - they wait (next round / part) for a full 17track page
+    const pend = Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
+    if (pend > 0 && pend < T17_BATCH && track123Left() === 0 && !Object.keys(S.inflight).some((k) => (S.wsite || {})[k] === "t17")) {
+      S.q17carry = (S.q17carry || []).concat(S.q17.slice(S.q17pos)); S.q17pos = S.q17.length;
+      S.total = Math.max(0, (S.total || 0) - pend);
+      log(`${pend} Not found number${pend > 1 ? "s wait" : " waits"} for 17track until 40 are collected (next part / round).`);
+    }
+  }
   if (!S.running || qLeft() > 0 || Object.keys(S.inflight).length) return;
   const todo0 = S.left.filter(canRetry), nowT = Date.now();
   // as soon as the oldest has waited the full time, take every number that has waited at least a third of it too - otherwise the
@@ -781,7 +809,15 @@ try { chrome.alarms.create("sctrk_watch", { periodInMinutes: 0.5 }); chrome.alar
 // ---------------- 24/7 mode: the whole sheet in rounds, every row once per round, new rows picked up within ~5 min ----------------
 const NS_KEY = "sctrk_nsmsg", NS_MIN_ROUND = 0, NS_NEWROWS = 5 * 60000, PART_SIZE = 50000;   // 24/7 "work in parts": 50,000 sheet rows at a time
 async function nsMsg() { try { return (await chrome.storage.local.get(NS_KEY))[NS_KEY] || null; } catch { return null; } }
+// one 24/7 tick at a time: the 30 s alarm and the "no break" timer could both start the next part / round at the same moment
+// (that started a part twice - "part 3 of 2")
+let nsTicking = false;
 async function nsTick() {
+  if (nsTicking) return;
+  nsTicking = true;
+  try { await nsTick0(); } finally { nsTicking = false; }
+}
+async function nsTick0() {
   if (!S || !S.running || !S.nonstop || S.paused || S.stopping || S.nsBusy) return;
   const t = Date.now();
   if (S.nsBetween) {
@@ -804,6 +840,8 @@ async function nsTick() {
       S.ustop = S.uspsOff ? "off" : ""; S.q17 = []; S.q17pos = 0; S.udenied = 0; S.ublocks = 0; S.ublank = 0; S.ucool = 0; S.problems = []; S.kept = [];
       if (!more) { logChain = logChain.then(() => chrome.storage.local.set({ [LOG_KEY]: [] })).catch(() => {}); await logChain; }   // a clean log for every new round
       await startRun(Object.assign({}, m, { rerange: true, nsRound: true, nsPartFrom: more ? +S.nsPartNext : 0 }));
+      const carry = S.q17carry || []; S.q17carry = [];
+      if (carry.length) { const n0 = (S.q17 || []).length; carry.forEach((x) => q17Add(x)); S.total = (S.total || 0) + Math.max(0, (S.q17 || []).length - n0); }
     } finally { S.nsBusy = 0; save(true); }
     return;
   }
@@ -836,9 +874,11 @@ async function ensureUspsTabs() {
 // ---------------- 17track queue + its tab ----------------
 const nowStr = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 // a number for 17track; after T17_MAX tries without an answer it keeps Track123's "Not found" (no red - 17track never really said so)
+// USPS numbers (also DHL eCommerce / others with a 420+ZIP prefix, delivered by USPS): 17track only shows "Access Restricted" for them
+const usps17 = (tn) => { const t = String(tn || "").toUpperCase().replace(/\s+/g, ""); return /^(420\d{5}(\d{4})?)?9[1-5]\d{18,26}$/.test(t) || /^420\d{20,}$/.test(t); };
 function q17Add(x) {
   if (!S.q17) { S.q17 = []; S.q17pos = 0; }
-  if ((x.t17tries || 0) >= T17_MAX) {
+  if ((x.t17tries || 0) >= T17_MAX || usps17(x.tn)) {      // tried enough, or a USPS number: it keeps "Not found" (a row with a real status keeps it)
     const w = { row: x.row, tn: x.tn, status: "Not found", t123: "Not found", st: "Not found", del: false, checked: nowStr(), date: nowStr() };
     addTotal("Not found"); S.buffer.push(...guard([w])); return;
   }
@@ -851,7 +891,8 @@ const track123Left = () => Math.max(0, S.queue.length - S.pos) + S.left.filter((
   + Object.keys(S.inflight).filter((k) => ((S.wsite || {})[k] || "track") === "track").length;
 async function ensure17Tab() {
   if (opening17 || !S.running || Object.values(S.wsite || {}).includes("t17")) return;
-  if (track123Left() > 0) return;      // the Not found numbers are collected first - 17track opens at the END, when Track123 is done
+  const pend = Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
+  if (pend < T17_BATCH && (track123Left() > 0 || S.nonstop)) return;   // a full page of 40 first (Normal run: the rest at its very end)
   opening17 = true;
   try {
     const id = await newTab(T17_HOME), w = Math.max(0, ...Object.values(S.workers || {})) + 1;
@@ -1013,7 +1054,7 @@ async function startRun(m, sender) {
       else if (!app) log(`↻ New range: ${S.rangeText} - reading the rows (the tabs keep working)…`);
     } else {
     S = fresh(); S.winId = old.winId || null;      // keep using the bot's window
-    S.req = m.req; S.mode = m.mode; S.db = !!(m.db && await dbCfg()); S.tabs = m.mode === "manual" ? 1 : Math.max(1, Math.min(MAX_TABS, +m.tabs || 2));
+    S.req = m.req; S.mode = m.mode; S.db = !!(m.db && await dbCfg()); S.tabs = m.mode === "manual" ? 1 : Math.max(1, Math.min(MAX_TABS, +m.tabs || 2)); S.tabsWanted = S.tabs;   // the speed you chose - a small first part may open fewer tabs, later parts / rounds open the rest
     S.gentle = m.gentle !== false; S.active = S.tabs; S.light = true; S.ownWindow = m.ownWindow !== false;
     if (m.fresh > 0) S.req = Object.assign({}, S.req, { base: Object.assign({}, S.req.base, { ensureChecked: true }) });
     S.sheetName = m.sheetName || ""; S.sheetId = m.sheetId || ""; S.rangeText = m.rangeText || "";
@@ -1165,6 +1206,7 @@ async function startRun(m, sender) {
       S.nsPartNext = +r.to < end ? +r.to + 1 : 0;
       S.nsPartNo = part.first ? 1 : (S.nsPartNo || 1) + 1;
       if (part.first) S.nsPartOf = Math.max(1, Math.ceil((end - (part.uFrom || 1) + 1) / PART_SIZE));
+      S.nsPartOf = Math.max(S.nsPartOf || 1, S.nsPartNo + (S.nsPartNext ? 1 : 0));   // the sheet grew during the round: never "part 3 of 2"
     } else if (!app) { S.nsPartNext = 0; S.nsPartNo = 0; S.nsPartOf = 0; }
     if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, maxOf((r.items || []).map((x) => +x.row || 0)));
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]
@@ -1214,6 +1256,7 @@ async function startRun(m, sender) {
   }
   if (rr) {
     S.alert = "";
+    topUpTrackTabs().catch(() => {});      // a new part / round / range with more work: back up to the tabs you chose
     if ((S.uq || []).length > (S.upos || 0) && !S.ustop) ensureUspsTabs();
     save(true); kickAll();
     if (app) { if (added) log(`➕ 24/7: ${added} new row${added > 1 ? "s" : ""} found at the bottom of the sheet - added to this round, tracked next.`, "ok"); }
@@ -1357,7 +1400,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const mine = Object.entries(S.workers || {}).filter(([, w]) => ((S.wsite || {})[w] || "track") === "track" && !(S.retire || {})[w])
         .map(([tid, w]) => [+tid, +w]).sort((a, b) => a[1] - b[1]);
       const cur = mine.length;
-      S.tabs = n; S.active = Math.min(S.active || n, n); if (n > cur) S.active = n;
+      S.tabs = n; S.tabsWanted = n; S.active = Math.min(S.active || n, n); if (n > cur) S.active = n;
       if (n === cur) { save(true); return { ok: true }; }
       if (n > cur) {
         const add = n - cur, ids = [];
@@ -1410,9 +1453,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (S.rest && S.rest[w] > t) return { wait: true, why: "rest", until: S.rest[w] };
         const tLeft = Math.max(0, S.queue.length - S.pos) + S.left.filter((x) => x.site !== "usps" && canRetry(x)).length
           + Object.keys(S.inflight).filter((k) => ((S.wsite || {})[k] || "track") === "track").length;
-        if (tLeft > 0) return { wait: true, why: "t17wait" };
+        const pend = Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
+        const close17 = () => {      // nothing (or less than a page) to do: the 17track tab closes - it opens again when 40 are waiting
+          delete S.workers[tabId]; delete S.wstate[w]; delete S.wsite[w]; save(true);
+          setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 500);
+          checkFinish(); return { stop: true };
+        };
+        if (pend < T17_BATCH) {
+          if (tLeft > 0) return { wait: true, why: "t17wait" };   // Track123 may still add more
+          if (S.nonstop || !pend) return close17();                  // 24/7: the rest waits for the next round / part
+        }
         const b17 = nextBatch17();
-        if (!b17) { checkFinish(); return S.running ? { wait: true } : { stop: true }; }
+        if (!b17) return close17();
         S.inflight[w] = Object.assign(b17, { at: Date.now(), seen: Date.now(), reloads: 0 });
         S.wstate[w] = { state: "tracking", rows: rowsText(b17.items), top: Math.min(...b17.items.map((x) => x.row)), rl: b17.items.map((x) => x.row).sort((p, q) => p - q).join(","), n: b17.tns.length, code: "", site, at: Date.now() };
         save(); return b17;
