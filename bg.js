@@ -158,7 +158,7 @@ function summary() {
     active: S.active, coolUntil: S.cool ? S.cool.until : 0, uactive: S.uactive, utabs: S.utabs, ucool: S.ucool || 0,
     ucap: S.ucap || S.utabs, ustop: S.ustop || "", uday: ubud.day === today() ? ubud.n : 0, ubudget: S.ubudget,
     uspsOff: !!S.uspsOff, q17Left: Math.max(0, (S.q17 || []).length - (S.q17pos || 0)),
-    nonstop: !!S.nonstop, nsRoundNo: S.nsRoundNo || 0, nsBetween: !!S.nsBetween, nsNextAt: S.nsNextAt || 0,
+    nonstop: !!S.nonstop, nsRoundNo: S.nsRoundNo || 0, nsPartNo: S.nsPartNo || 0, nsPartOf: S.nsPartOf || 0, nsBetween: !!S.nsBetween, nsNextAt: S.nsNextAt || 0,
     canResume: !S.running && !S.nonstop && qLeft() > 0, startedAt: S.startedAt, finishedAt: S.finishedAt, at: Date.now(),
   };
 }
@@ -547,6 +547,11 @@ function checkFinish() {
     S.nsBetween = true; S.finishing = false; S.nsEndChecked = 0; S.nsBetweenAt = Date.now(); S.nsNextAt = Date.now() + Math.max(0, +S.nsBreak || 0) * 60000;   // the break you chose (0 = next round straight away)
     if (!(+S.nsBreak > 0)) setTimeout(() => { nsTick().catch(() => {}); }, 1000);   // no break: do not wait for the 30 s alarm - new rows are checked and the next round starts at once
     S.queue = []; S.pos = 0; S.uq = []; S.upos = 0;
+    if (+S.nsPartNext > 0) {      // 24/7 parts: more parts of this round follow - no break, no new-row check, straight to the next part
+      S.nsEndChecked = 1; S.nsNextAt = 0; setTimeout(() => { nsTick().catch(() => {}); }, 1000);
+      log(`🔁 24/7: part ${S.nsPartNo} of ${S.nsPartOf} of round ${S.nsRoundNo} done (${S.doneText}). The next part (rows from ${S.nsPartNext}) starts now.`, "ok");
+      save(true); return;
+    }
     log(`🔁 24/7: round ${S.nsRoundNo} done (${S.doneText}). ${S.nsBreak > 0 ? `Break of ${S.nsBreak} min - next round at ${new Date(S.nsNextAt).toTimeString().slice(0, 5)}` : "Next round starts now"} (by itself).`, "ok");
     save(true); return;
   }
@@ -774,7 +779,7 @@ setInterval(() => { ready.then(watchdog); }, 15000);
 try { chrome.alarms.create("sctrk_watch", { periodInMinutes: 0.5 }); chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_watch") { ready.then(watchdog); ready.then(nsTick); } }); } catch {}
 
 // ---------------- 24/7 mode: the whole sheet in rounds, every row once per round, new rows picked up within ~5 min ----------------
-const NS_KEY = "sctrk_nsmsg", NS_MIN_ROUND = 0, NS_NEWROWS = 5 * 60000;
+const NS_KEY = "sctrk_nsmsg", NS_MIN_ROUND = 0, NS_NEWROWS = 5 * 60000, PART_SIZE = 50000;   // 24/7 "work in parts": 50,000 sheet rows at a time
 async function nsMsg() { try { return (await chrome.storage.local.get(NS_KEY))[NS_KEY] || null; } catch { return null; } }
 async function nsTick() {
   if (!S || !S.running || !S.nonstop || S.paused || S.stopping || S.nsBusy) return;
@@ -783,25 +788,26 @@ async function nsTick() {
     const m = await nsMsg(); if (!m) return;
     // the round is done: first new rows at the bottom (if no To row is set) - they are tracked now (also during the break,
     // checked every 5 min), THEN the next round starts when the break is over
-    if (!+m.to && S.nsLast && (!S.nsEndChecked || t - (S.nsChecked || 0) >= NS_NEWROWS)) {
+    const more = +S.nsPartNext > 0;          // 24/7 parts: the next part of the same round
+    if (!more && !+m.to && S.nsLast && (!S.nsEndChecked || t - (S.nsChecked || 0) >= NS_NEWROWS)) {
       S.nsEndChecked = 1;
       S.nsBusy = 1; S.nsAdded = 0;
       try { await startRun(Object.assign({}, m, { rerange: true, append: true, from: String(S.nsLast + 1), to: "", dir: 1 })); } catch {} finally { S.nsBusy = 0; }
       S.nsChecked = Date.now();
       if (S.nsAdded > 0) { S.nsBetween = false; S.swept = false; save(true); kickAll(); return; }
     }
-    if (t < (S.nsNextAt || 0)) return;          // the break between rounds isn't over yet
+    if (!more && t < (S.nsNextAt || 0)) return;          // the break between rounds isn't over yet
     S.nsBusy = 1;
     try {
-      S.nsBetween = false; S.nsRoundNo = (S.nsRoundNo || 1) + 1; S.round = 1; S.left = []; S.gaveUp = []; S.swept = false; S.sweeping = false;
+      S.nsBetween = false; if (!more) S.nsRoundNo = (S.nsRoundNo || 1) + 1; S.round = 1; S.left = []; S.gaveUp = []; S.swept = false; S.sweeping = false;
       S.totals = { checked: 0, delivered: 0, notDelivered: 0, notFound: 0 }; S.startedAt = t; S.total = 0; S.nsChecked = t;
       S.ustop = S.uspsOff ? "off" : ""; S.q17 = []; S.q17pos = 0; S.udenied = 0; S.ublocks = 0; S.ublank = 0; S.ucool = 0; S.problems = []; S.kept = [];
-      logChain = logChain.then(() => chrome.storage.local.set({ [LOG_KEY]: [] })).catch(() => {}); await logChain;   // a clean log for every new round
-      await startRun(Object.assign({}, m, { rerange: true, nsRound: true }));
+      if (!more) { logChain = logChain.then(() => chrome.storage.local.set({ [LOG_KEY]: [] })).catch(() => {}); await logChain; }   // a clean log for every new round
+      await startRun(Object.assign({}, m, { rerange: true, nsRound: true, nsPartFrom: more ? +S.nsPartNext : 0 }));
     } finally { S.nsBusy = 0; save(true); }
     return;
   }
-  if (t - (S.nsChecked || 0) < NS_NEWROWS || !S.nsLast) return;
+  if (t - (S.nsChecked || 0) < NS_NEWROWS || !S.nsLast || +S.nsPartNext > 0) return;      // (parts left: no new-row check yet)
   S.nsChecked = t;
   const m = await nsMsg(); if (!m || +m.to) return;      // a To row is set: no new rows beyond it
   S.nsBusy = 1;
@@ -1018,7 +1024,14 @@ async function startRun(m, sender) {
     save(true);
     log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
     }
-    const r = await readRange(m);
+    // 24/7 "work in parts": read and track PART_SIZE sheet rows at a time (the next part starts when this one is done)
+    let mRead = m, part = null;
+    if (m.parts && (m.nonstop || S.nonstop) && !app) {
+      const uFrom = +m.from || 0, uTo = +m.to || 0, pFrom = +m.nsPartFrom || uFrom || 1;
+      let pTo = pFrom + PART_SIZE - 1; if (uTo && uTo < pTo) pTo = uTo;
+      mRead = Object.assign({}, m, { from: String(pFrom), to: String(pTo), dir: 1 }); part = { uFrom, uTo, first: !+m.nsPartFrom };
+    }
+    const r = await readRange(mRead);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
     if (!S.running) return { ok: true };                 // stopped meanwhile
     if (!r.ok && app) return { ok: false, error: r.error };         // no new rows / sheet busy: tried again in 5 min
@@ -1147,6 +1160,12 @@ async function startRun(m, sender) {
     const added = S.queue.length + S.uq.length + nfHold.length;
     if (app) S.nsAdded = added;
     if (app) { S.queue = S.queue.concat(oldQ); S.uq = S.uq.concat(oldU); S.total = oldTotal + added; }   // new rows go first, then the rest of the round
+    if (part && r.ok) {
+      const end = part.uTo || +r.lastRow || 0;
+      S.nsPartNext = +r.to < end ? +r.to + 1 : 0;
+      S.nsPartNo = part.first ? 1 : (S.nsPartNo || 1) + 1;
+      if (part.first) S.nsPartOf = Math.max(1, Math.ceil((end - (part.uFrom || 1) + 1) / PART_SIZE));
+    } else if (!app) { S.nsPartNext = 0; S.nsPartNo = 0; S.nsPartOf = 0; }
     if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, maxOf((r.items || []).map((x) => +x.row || 0)));
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]
     if (!rr || nr) S.runCode = {}; S.swept = false; S.sweeping = false;
@@ -1198,7 +1217,7 @@ async function startRun(m, sender) {
     if ((S.uq || []).length > (S.upos || 0) && !S.ustop) ensureUspsTabs();
     save(true); kickAll();
     if (app) { if (added) log(`➕ 24/7: ${added} new row${added > 1 ? "s" : ""} found at the bottom of the sheet - added to this round, tracked next.`, "ok"); }
-    else if (nr) log(`🔁 24/7 round ${S.nsRoundNo}: ${S.total} numbers to track (finished rows skipped).`, "ok");
+    else if (nr) log(`🔁 24/7 round ${S.nsRoundNo}${S.nsPartOf > 1 ? " · part " + S.nsPartNo + " of " + S.nsPartOf : ""}: ${S.total} numbers to track (finished rows skipped).`, "ok");
     else log(`↻ New range applied: ${S.queue.length + (S.uq || []).length} numbers left to do.`, "ok");
     return { ok: true };
   }

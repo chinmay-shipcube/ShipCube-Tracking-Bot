@@ -1,13 +1,13 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v23)
- * LAST UPDATED: 2026-12-11 13:00 IST (v23 - the Status History is written only when the bot asks for it (24/7 mode); v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
+ * ShipCube Tracking Bot -> Google Sheet   (v24)
+ * LAST UPDATED: 2026-12-11 19:00 IST (v24 - the 28-day clean-up deletes ONLY Delivered rows older than 28 days; v23 - the Status History is written only when the bot asks for it (24/7 mode); v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
  *
  * NEW IN v19
  *   1) "Status History" column (added by itself): every time a row's status CHANGES one line is added, e.g.
  *        Pre-Transit - 10/12/26 11:55\nIn Transit - 10/12/26 12:00\nDelivered - 11/12/26 09:10
  *      A check with no change adds nothing; "Not found" is never logged. Time = when the bot saw the change.
  *   2) 28-day trim: trimNow() / setupNightlyTrim() - deletes rows whose ORDER date ("Order Date" / "Ship Date" column)
- *      is older than TRIM_DAYS; the rows below move up. Starts as a DRY RUN (TRIM_DRY_RUN = true) - see below.
+ *      is older than TRIM_DAYS AND whose Status is Delivered (other statuses are never deleted); the rows below move up. Starts as a DRY RUN (TRIM_DRY_RUN = true) - see below.
  * Paste this whole file into your sheet: Extensions > Apps Script (replace everything), Save,
  * then Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone) and copy the link.
  * Updating later: Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy (link stays the same).
@@ -153,7 +153,7 @@ function doPost(e) {
       const found = {};
       Object.keys(map.cols).forEach(function (f) { found[f] = colLetter_(map.cols[f]) + ' = ' + map.names[f]; });
       if (!map.cols.date && map.cols.status) found.date = colLetter_(sh.getLastColumn() + 1) + ' = Date (will be added)';
-      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 23 });
+      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 24 });
     }
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
@@ -396,7 +396,7 @@ function update_(sh, map, firstRow, lastRow, data) {
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { ok: true, written: written, moved: moved, missing: missing, v: 23 };
+  return { ok: true, written: written, moved: moved, missing: missing, v: 24 };
 }
 
 // "2026-10-21 15:34" -> minutes (null if it isn't a date)
@@ -413,8 +413,9 @@ function reply_(obj) {
 
 // ---------------------------------------------------------------------------------------------
 // v19: 28-DAY TRIM  (the master sheet keeps everything - this working sheet keeps the last TRIM_DAYS days)
-//   Rows whose ORDER date (heading "Order Date" or "Ship Date") is older than TRIM_DAYS are deleted and the rows below
-//   move up. Rows with no readable order date are NEVER deleted.
+//   Rows whose ORDER date (heading "Order Date" or "Ship Date") is older than TRIM_DAYS AND whose Status is DELIVERED are
+//   deleted and the rows below move up. Any other status (In transit, Exception, Not found, Expired, blank...) is never
+//   deleted, however old. Rows with no readable order date are NEVER deleted.
 //   HOW TO USE: 1) leave TRIM_DRY_RUN = true, run trimNow() from the Apps Script editor (Run), then View > Logs:
 //                  it only says how many rows it WOULD delete.  2) happy? set TRIM_DRY_RUN = false.
 //               3) run setupNightlyTrim() once - it deletes by itself every night at ~3 am (best when the bot is idle).
@@ -437,9 +438,10 @@ function trimOld_(sh, map, days, dry) {
   const first = map.headerRow + 1, last = sh.getLastRow();
   if (last < first) return { ok: true, deleted: 0, dry: dry };
   const vals = sh.getRange(first, map.cols.orderDate, last - first + 1, 1).getValues();
+  const sts = sh.getRange(first, map.cols.status, last - first + 1, 1).getDisplayValues();     // v24: ONLY Delivered rows are removed
   const cutoff = Date.now() - days * 86400000;
   const del = [];
-  vals.forEach(function (x, i) { const d = parseOrderDate_(x[0]); if (d && d.getTime() < cutoff) del.push(first + i); });
+  vals.forEach(function (x, i) { const d = parseOrderDate_(x[0]); if (d && d.getTime() < cutoff && /^delivered/i.test(String(sts[i][0]).trim())) del.push(first + i); });
   const total = last - first + 1;
   if (del.length > total * TRIM_MAX_SHARE) return { ok: false, error: 'Refused: it would delete ' + del.length + ' of ' + total + ' rows (more than ' + Math.round(TRIM_MAX_SHARE * 100) + '%). Check the order date column.' };
   if (dry || !del.length) return { ok: true, dry: !!dry, wouldDelete: del.length, deleted: 0, of: total, days: days };
