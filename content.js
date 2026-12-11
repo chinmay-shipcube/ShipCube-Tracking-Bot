@@ -34,7 +34,7 @@
     colTracking: "", colStatus: "", colT123: "", colDelivered: "", colLast: "", colChecked: "",
     style: "track123", deliveredText: "Delivered", notDeliveredText: "not delivered",
     sheets: [{ name: "Sheet 1", link: "", url: "" }, { name: "Sheet 2", link: "", url: "" }], sheetSel: "page",
-    skip: "Delivered, Expired", lightPages: true, savedAt: 0,
+    skip: "Delivered", lightPages: true, savedAt: 0,
     mode: "auto", tabs: 2, from: "", to: "", reverse: false, onlyNF: false, onlyBlank: false, onlyBNF: false,
     useCarrier: true, ownWindow: true, carrierFirst: false, uspsSite: true, uspsTabs: 1, uspsBudget: 3000, uspsPace: "slow", gentle: true, skipFresh: false, freshHours: 12,
     // only the exceptions - every other carrier name is matched to Track123's own carrier list automatically
@@ -496,17 +496,17 @@
       <div class="steps"><span class="pill idle" data-a="pill">Ready</span><span class="st" data-step="pick">1 · Read sheet</span><span class="st" data-step="track">2 · Tabs tracking</span><span class="st" data-step="write">3 · Writing to sheet</span><span class="st" data-step="done">4 · Done</span></div>
       <div class="bd">
         <div class="sec"><div class="row" style="gap:10px"><span class="lbl" style="margin:0">Mode</span>
-          <div class="seg mode" style="flex:1" title="Normal = the rows and checks you choose below, one run. 24/7 = runs all day by itself: the whole sheet in rounds (every row once per round, Delivered / Expired skipped), new rows at the bottom picked up within ~5 min, Track123 and usps.com at the same time.">
+          <div class="seg mode" style="flex:1" title="Normal = the rows and checks you choose below, one run. 24/7 = runs all day by itself: the whole sheet in rounds (every row once per round, Delivered skipped), new rows at the bottom picked up within ~5 min, Track123 and usps.com at the same time.">
             <button data-mode="normal">Normal</button><button data-mode="nonstop">24/7</button></div></div>
           <div class="row" data-a="nsrow" style="display:none;margin-top:8px;gap:10px;flex-wrap:wrap">
             <label style="font-size:12px" title="Two PCs on the same sheet: set one to PC 1 of 2 and the other to PC 2 of 2. Each takes every other row, so they never track the same row - new rows are shared out the same way.">This PC
-              <select data-a="pcsel" style="font-weight:600"><option value="1/1">Only PC</option><option value="1/2">PC 1 of 2</option><option value="2/2">PC 2 of 2</option><option value="1/3">PC 1 of 3</option><option value="2/3">PC 2 of 3</option><option value="3/3">PC 3 of 3</option></select></label>
+              <select data-a="pcsel" style="font-weight:600"><option value="1/1">Only PC</option><option value="1/2">PC 1 of 2</option><option value="2/2">PC 2 of 2</option><option value="1/3">PC 1 of 3</option><option value="2/3">PC 2 of 3</option><option value="3/3">PC 3 of 3</option><option value="1/4">PC 1 of 4</option><option value="2/4">PC 2 of 4</option><option value="3/4">PC 3 of 4</option><option value="4/4">PC 4 of 4</option></select></label>
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Tick it to rest between rounds. Untick = the next round starts straight away. New rows are still picked up during a break. You can change it during a run."><input type="checkbox" data-a="nsbreakon"> Break between rounds
               <select data-a="nsbreak" style="font-weight:600"><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label>
           </div>
           <div class="row" data-a="usrow" style="display:none;margin-top:8px;gap:10px"><span class="lbl" style="margin:0">usps.com</span>
             <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1">On</button><button data-usps="off" style="flex:1">Off</button></div></div>
-          <div class="muted" data-a="nshint" style="display:none;font-size:11.5px;margin-top:6px">🔁 Round after round. Every row once per round (Delivered / Expired skipped); new rows at the bottom are picked up within 5 min; Track123 and usps.com work at the same time. Use From / To below to limit the rows (empty = whole sheet). Check and Sites aren't used.</div></div>
+          <div class="muted" data-a="nshint" style="display:none;font-size:11.5px;margin-top:6px">🔁 Round after round. Every row once per round (Delivered skipped); new rows at the bottom are picked up within 5 min; Track123 and usps.com work at the same time. Use From / To below to limit the rows (empty = whole sheet). Check and Sites aren't used.</div></div>
         <div class="sec"><div class="sec-t">⚡ Speed</div>
         <div class="row" style="justify-content:space-between">
           <label title="How many Track123 tabs work at the same time. More tabs = faster, but Track123 shows its security check more often." style="font-size:12px">Track123 speed
@@ -791,7 +791,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
     if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
     $('[data-a="nsbreakon"]').checked = !!cfg.nsBreakOn; $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn;
-    $('[data-a="usrow"]').style.display = (cfg.nonstop ? true : run && cfg.sites !== "usps") && cfg.useCarrier !== false ? "" : "none";   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
+    $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
     { const off = run ? !!job.uspsOff : !!cfg.uspsOff; panel.querySelectorAll("[data-usps]").forEach((x) => x.classList.toggle("on", (x.dataset.usps === "off") === off)); }
     $('[data-a="rangebox"]').style.display = "";
     $('[data-a="rev"]').style.display = cfg.nonstop ? "none" : "";
@@ -846,7 +846,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
-    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered / Expired skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
+    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
     {
       const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
@@ -903,7 +903,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     const url = String(c.url || cfg.url || "").trim();
     const req = { url, base: { token: cfg.token, tab: cfg.tab || "", sheetId: c.sheetId || "", gid: c.gid || "",
       cols: { tracking: cfg.colTracking, status: cfg.colStatus, t123: cfg.colT123, delivered: cfg.colDelivered, lastUpdate: cfg.colLast, checked: cfg.colChecked } } };
-    const skip = String(cfg.skip || "Delivered, Expired").split(",").map((s) => s.trim()).filter(Boolean);
+    const skip = String(cfg.skip || "Delivered").split(",").map((s) => s.trim()).filter(Boolean);
     $('[data-a="start"]').disabled = true;
     const carrierRules = cfg.useCarrier === false ? [] : String(cfg.carrierMap || "").split(/\n/).map((l) => l.split("=")).filter((p) => p.length === 2)
       .map(([a, c]) => [a.toLowerCase().replace(/[_\-]+/g, " ").replace(/\s+/g, " ").trim(), c.trim()]).filter(([a, c]) => a && c);
@@ -1436,7 +1436,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
           <div class="grid2">${f("Tracking number column", inp("colTracking", "auto (F)", 'maxlength="3"'))}${f("Status column", inp("colStatus", "auto (G)", 'maxlength="3"'))}</div>
           ${f("What to write in Status", `<select data-k="style"><option value="track123">Exact Track123 status (Delivered, In transit, Info received, Out for delivery, Expired, Not found…)</option><option value="simple">Only two words: Delivered / not delivered</option></select>`)}
           <div class="grid2" data-simple>${f("Text when delivered", inp("deliveredText", "Delivered"))}${f("Text when not delivered", inp("notDeliveredText", "not delivered"))}</div>
-          ${f("“Skip finished rows” = Status is", inp("skip", "Delivered, Expired"), "Rows with these statuses are not tracked again when the tick box is on. Comma separated.")}
+          ${f("“Skip finished rows” = Status is", inp("skip", "Delivered"), "Rows with these statuses are not tracked again when the tick box is on. Comma separated.")}
           <div class="card"><label style="font-weight:600"><input type="checkbox" data-k2="useCarrier"> Choose the carrier from the sheet's <b>Carrier</b> column</label>
             <div class="hint">The bot reads the Carrier (or Shipper / Courier) column and picks that carrier on Track123 instead of auto-detect - no more "Not found" from a wrong guess.
             <b>Automatic:</b> any carrier name is matched to Track123's own list of ~2,400 carriers (Uni_Uni, UNIUNI, uni uni → UniUni · OnTrac · Veho · GOFO …). New carriers work without adding anything.
@@ -1616,7 +1616,10 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     if ((cfg.cfgV || 0) < 3) {   // Amazon: Track123's auto-detect does it best - drop the old forced Amazon rule
       cfg.carrierMap = String(cfg.carrierMap || "").split(/\n/).filter((l) => !/^\s*amazon[^=]*=/i.test(l)).join("\n");
     }
-    if ((cfg.cfgV || 0) < 4) { cfg.cfgV = 4; await store.set(CFG_KEY, cfg); }
+    if ((cfg.cfgV || 0) < 5) {   // v5: Expired rows are tracked again (a parcel can come back to life) - only Delivered is skipped
+      cfg.skip = String(cfg.skip || "Delivered").split(",").map((x) => x.trim()).filter((x) => x && !/^expired$/i.test(x)).join(", ") || "Delivered";
+      cfg.cfgV = 5; await store.set(CFG_KEY, cfg);
+    }
     if (/^\s*TBA\s*=\s*amazon shipping api v2\s*$/i.test(String(cfg.prefixMap || ""))) { cfg.prefixMap = "TBA = Amazon Shipping + Amazon MCF"; await store.set(CFG_KEY, cfg); }
     if (cfg.pair && !cfg.tabsSet) { cfg.tabs = 2; cfg.tabsSet = true; await store.set(CFG_KEY, cfg); }   // the old 2× box
     job = await store.get(JOB_KEY, {});

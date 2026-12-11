@@ -302,7 +302,7 @@ async function flush() {
   if (!S || S.writing || !S.buffer.length || !S.req) return;
   S.writing = true; save();
   const chunk = S.buffer.slice(0, WRITE_CHUNK);
-  const r = await sheetCall("update", { items: chunk });
+  const r = await sheetCall("update", { items: chunk, history: !!S.nonstop });      // Status History is written in 24/7 mode only
   if (r.ok) {
     S.buffer.splice(0, chunk.length);
     S.written += r.written || 0;
@@ -793,6 +793,7 @@ async function nsTick() {
       S.nsBetween = false; S.nsRoundNo = (S.nsRoundNo || 1) + 1; S.round = 1; S.left = []; S.gaveUp = []; S.swept = false; S.sweeping = false;
       S.totals = { checked: 0, delivered: 0, notDelivered: 0, notFound: 0 }; S.startedAt = t; S.total = 0; S.nsChecked = t;
       S.ustop = S.uspsOff ? "off" : ""; S.q17 = []; S.q17pos = 0; S.udenied = 0; S.ublocks = 0; S.ublank = 0; S.ucool = 0; S.problems = []; S.kept = [];
+      logChain = logChain.then(() => chrome.storage.local.set({ [LOG_KEY]: [] })).catch(() => {}); await logChain;   // a clean log for every new round
       await startRun(Object.assign({}, m, { rerange: true, nsRound: true }));
     } finally { S.nsBusy = 0; save(true); }
     return;

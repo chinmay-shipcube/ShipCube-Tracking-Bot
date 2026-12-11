@@ -1,6 +1,6 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v22)
- * LAST UPDATED: 2026-12-11 10:30 IST (v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
+ * ShipCube Tracking Bot -> Google Sheet   (v23)
+ * LAST UPDATED: 2026-12-11 13:00 IST (v23 - the Status History is written only when the bot asks for it (24/7 mode); v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
  *
  * NEW IN v19
  *   1) "Status History" column (added by itself): every time a row's status CHANGES one line is added, e.g.
@@ -153,7 +153,7 @@ function doPost(e) {
       const found = {};
       Object.keys(map.cols).forEach(function (f) { found[f] = colLetter_(map.cols[f]) + ' = ' + map.names[f]; });
       if (!map.cols.date && map.cols.status) found.date = colLetter_(sh.getLastColumn() + 1) + ' = Date (will be added)';
-      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 22 });
+      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 23 });
     }
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
@@ -285,7 +285,8 @@ function update_(sh, map, firstRow, lastRow, data) {
   const items = data.items || [];
   if (items.some(function (it) { return it.date; })) ensureDateColumn_(sh, map);
   if (data.ensureChecked && items.length) ensureColumn_(sh, map, 'checked', 'Checked On');
-  if (items.some(function (it) { return it.status && !/^not found$/i.test(String(it.status)); })) ensureColumn_(sh, map, 'history', 'Status History');   // v19
+  const wantHist = data.history === true;     // v23: the bot asks for the Status History only in 24/7 mode (Normal runs never write it)
+  if (wantHist && items.some(function (it) { return it.status && !/^not found$/i.test(String(it.status)); })) ensureColumn_(sh, map, 'history', 'Status History');   // v19
   const hist = [];   // v19: {r, st} for the status history
   let written = 0, moved = 0;
   const missing = [], reds = {}, plain = {};   // v18: rows whose Status cell turns red / gets a normal status
@@ -332,7 +333,7 @@ function update_(sh, map, firstRow, lastRow, data) {
     });
   });
   // v19: STATUS HISTORY - one line per CHANGE (old status read BEFORE the new one is pasted below)
-  if (hist.length && map.cols.history) {
+  if (wantHist && hist.length && map.cols.history) {
     try {
       const tz = sh.getParent().getSpreadsheetTimeZone();
       const stamp = Utilities.formatDate(new Date(), tz, 'dd/MM/yy HH:mm');
@@ -395,7 +396,7 @@ function update_(sh, map, firstRow, lastRow, data) {
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { ok: true, written: written, moved: moved, missing: missing, v: 22 };
+  return { ok: true, written: written, moved: moved, missing: missing, v: 23 };
 }
 
 // "2026-10-21 15:34" -> minutes (null if it isn't a date)
