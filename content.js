@@ -1128,7 +1128,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (/^not found$/i.test(det)) {
         const it0 = rowsByTn.get(tn)[0];
         // USPS numbers: 17track won't show them without a paid account ("Access Restricted") - keep Track123's "Not found"
-        const uspsNo = it0.code === "usps" || it0.cc === "usps" || /^(420\d{5}(\d{4})?)?9[1-5]\d{18,26}$/.test(tn);
+        const uspsNo = it0.code === "usps" || it0.cc === "usps" || /^(420\d{5}(\d{4})?)?9[1-5]\d{18,26}$/.test(tn) || /^420\d{20,}$/.test(tn);   // 420+ZIP numbers (DHL eCommerce…) are delivered by USPS too
         if (!uspsNo) { nf17++; rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", site: "t17", t17tries: 0 })); continue; }
       }
       counts[det] = (counts[det] || 0) + 1;
