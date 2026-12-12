@@ -30,6 +30,7 @@
   const WAIT_S = 90;    // longest wait for Track123 per batch (security-check time not counted); then the rest is retried at the end
   const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbyG0dzcVvyhZ0dTgKEVz7jS5oCX213Zxnhe9yOgQeQDq2gScNFUodwDVCS6RBAFq1Om/exec";   // shared ShipCube sheet script - used when no link is saved
   const DEFAULTS = {
+    timed: false, tm: { tz: "America/New_York", times: ["08:00", "21:00", ""], maxH: 0 },
     url: DEFAULT_URL, token: "shipcube", tab: "",
     colTracking: "", colStatus: "", colT123: "", colDelivered: "", colLast: "", colChecked: "",
     style: "track123", deliveredText: "Delivered", notDeliveredText: "not delivered",
@@ -68,7 +69,7 @@
     async get(k, def) { try { const v = (await chrome.storage.local.get(k))[k]; return v === undefined ? def : v; } catch { return def; } },
     async set(k, v) { try { await chrome.storage.local.set({ [k]: v }); } catch {} },
   };
-  let cfg = Object.assign({}, DEFAULTS), job = {}, myTab = null, WORKER = null;
+  let cfg = Object.assign({}, DEFAULTS), job = {}, myTab = null, WORKER = null, tmState = { tm: null, next: 0 };
   const saveCfg = () => { cfg.savedAt = Date.now(); cfg.cfgV = 4; return store.set(CFG_KEY, cfg); };
   const bg = (msg) => new Promise((res) => { try { chrome.runtime.sendMessage(msg, (r) => { void chrome.runtime.lastError; res(r || {}); }); } catch { res({}); } });
 
@@ -361,11 +362,11 @@
         #sctrk-bot .probs{border:1px solid #F59E0B;background:#FFFBEB;border-radius:8px;padding:8px;margin-top:8px;font-size:12px;color:#78350F}
         #sctrk-bot .probs .pl{max-height:170px;overflow:auto;margin-top:6px;font:11.5px Consolas,monospace;white-space:pre;background:#fff;border:1px solid #FDE68A;border-radius:6px;padding:6px;color:#0F172A}
         #sctrk-bot .probs button{padding:2px 8px;font-size:12px}
-        #sctrk-bot .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+        #sctrk-bot .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:8px}
         #sctrk-bot .stats div{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:5px 4px;text-align:center}
         #sctrk-bot .stats b{display:block;font-size:15px;color:var(--navy)}
         #sctrk-bot .stats span{font-size:10.5px;color:var(--mute)}
-        #sctrk-bot .stats .d b{color:#047857}#sctrk-bot .stats .n b{color:#B45309}#sctrk-bot .stats .f b{color:#DC2626}
+        #sctrk-bot .stats .c b{color:#2563EB}#sctrk-bot .stats .d b{color:#047857}#sctrk-bot .stats .n b{color:#B45309}#sctrk-bot .stats .f b{color:#DC2626}
         #sctrk-bot .cur{margin-top:8px;font-size:12px;color:var(--mute)}
         #sctrk-bot .cur b{color:var(--navy)}
         #sctrk-bot .alert{margin-top:8px;background:#FEF3C7;border:1px solid #FCD34D;color:#92400E;border-radius:8px;padding:6px 8px;font-size:12px;font-weight:600}
@@ -504,7 +505,19 @@
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Tick it to rest between rounds. Untick = the next round starts straight away. New rows are still picked up during a break. You can change it during a run."><input type="checkbox" data-a="nsbreakon"> Break between rounds
               <select data-a="nsbreak" style="font-weight:600"><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label>
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="For a very big sheet (100k+ rows): the bot reads and tracks 50,000 rows at a time, then the next 50,000, and so on. Lighter on memory, quicker to start. A round = all the parts. Change it only while the bot is stopped."><input type="checkbox" data-a="nsparts"> Work in parts of 50,000 rows</label>
+            <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Run only at the clock times you set (for example US morning and US night): one full pass each time, then the tabs close. Fewer hours on Track123 and usps.com = less chance of a block. Tick it to show the timer settings."><input type="checkbox" data-a="tmtick"> Timed runs (set clock times)</label>
+            <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Track only the USPS rows on usps.com. Track123 and 17track are not used at all, and the rows of other carriers are left as they are. Change it only while the bot is stopped."><input type="checkbox" data-a="nsuonly"> USPS only (usps.com, no Track123)</label>
           </div>
+          <div data-a="tmrow" style="display:none;margin-top:8px">
+            <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+              <label style="font-size:12px" title="The clock the start times below are read in. US Eastern = New York time. This PC = the clock of this computer.">Clock
+                <select data-a="tmtz" style="font-weight:600"><option value="America/New_York">US Eastern (New York)</option><option value="America/Chicago">US Central</option><option value="America/Denver">US Mountain</option><option value="America/Los_Angeles">US Pacific</option><option value="Asia/Kolkata">India (IST)</option><option value="local">This PC's clock</option></select></label>
+              <label style="font-size:12px" title="A safety limit: if a timed run is still going after this long, it is stopped (the rest is done at the next start). No limit = it runs until the whole pass is finished.">Stop after
+                <select data-a="tmmax" style="font-weight:600"><option value="0">No limit</option><option value="2">2 hours</option><option value="3">3 hours</option><option value="4">4 hours</option><option value="6">6 hours</option><option value="8">8 hours</option><option value="12">12 hours</option></select></label></div>
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center"><span class="lbl" style="margin:0">Start at</span>
+              <input type="time" data-tm="0" style="width:96px"><input type="time" data-tm="1" style="width:96px"><input type="time" data-tm="2" style="width:96px"></div>
+            <div class="row" style="margin-top:6px;gap:8px"><button class="p" data-a="tmon">⏱ Turn timer on</button><button data-a="tmoff">Turn timer off</button></div>
+            <div class="muted" data-a="tmout" style="font-size:11.5px;margin-top:4px"></div></div>
           <div class="row" data-a="usrow" style="display:none;margin-top:8px;gap:10px"><span class="lbl" style="margin:0">usps.com</span>
             <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1">On</button><button data-usps="off" style="flex:1">Off</button></div></div>
           <div class="muted" data-a="nshint" style="display:none;font-size:11.5px;margin-top:6px">🔁 Round after round. Every row once per round (Delivered skipped); new rows at the bottom are picked up within 5 min; Track123 and usps.com work at the same time. Use From / To below to limit the rows (empty = whole sheet). Check and Sites aren't used.</div></div>
@@ -561,6 +574,7 @@
           <div class="d"><b data-a="sDel">0</b><span>delivered</span></div>
           <div class="n"><b data-a="sNot">0</b><span>not deliv.</span></div>
           <div class="f"><b data-a="sNF">0</b><span>not found</span></div>
+          <div class="c" title="Rows whose status CHANGED in this run (the sheet said something else before)"><b data-a="sChg">0</b><span>changed</span></div>
         </div>
         <div class="probs" data-a="probs" style="display:none"></div>
         <div style="text-align:right;margin-top:6px"><button data-a="clearlog" title="Empty the log below (does not touch the run or the sheet)" style="padding:2px 9px;font-size:11.5px">🗑 Clear log</button></div>
@@ -650,6 +664,12 @@
     $('[data-a="pcsel"]').onchange = async (e) => { cfg.pcSplit = e.target.value; await saveCfg(); };
     const nsBrk = () => (cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0);
     $('[data-a="nsbreak"]').onchange = async (e) => { cfg.nsBreak = +e.target.value || 5; await saveCfg(); if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
+    const tmSave = async () => { cfg.tm = { tz: $('[data-a="tmtz"]').value, times: [0, 1, 2].map((i) => $(`[data-tm="${i}"]`).value || ""), maxH: +$('[data-a="tmmax"]').value || 0 }; await saveCfg(); };
+    ['[data-a="tmtz"]', '[data-a="tmmax"]', '[data-tm="0"]', '[data-tm="1"]', '[data-tm="2"]'].forEach((q) => { $(q).onchange = tmSave; });
+    $('[data-a="tmon"]').onclick = async () => { await tmSave(); if (!cfg.tm.times.some(Boolean)) { log("Set at least one start time first.", "bad"); return; } await start(true); };
+    $('[data-a="tmoff"]').onclick = async () => { await bg({ type: "timerOff" }); log("⏱ Timer is off.", "ok"); };
+    $('[data-a="tmtick"]').onchange = async (e) => { cfg.timed = !!e.target.checked; await saveCfg(); if (!cfg.timed) await bg({ type: "timerOff" }); render(); };
+    $('[data-a="nsuonly"]').onchange = async (e) => { cfg.nsUspsOnly = !!e.target.checked; await saveCfg(); render(); };
     $('[data-a="nsparts"]').onchange = async (e) => { cfg.nsParts = !!e.target.checked; await saveCfg(); };
     $('[data-a="nsbreakon"]').onchange = async (e) => { cfg.nsBreakOn = !!e.target.checked; if (cfg.nsBreakOn && !(+cfg.nsBreak > 0)) cfg.nsBreak = 5; await saveCfg(); $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn; if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
     panel.querySelectorAll("[data-usps]").forEach((x) => x.onclick = async () => {
@@ -674,7 +694,7 @@
       const t = target();
       bg({ type: "gotoRow", row: +a.dataset.goto, rl: a.dataset.rl || "", sheetId: job.sheetId || t.sheetId || "", gid: job.gid || t.gid || "" });
     });
-    $('[data-a="start"]').onclick = start;
+    $('[data-a="start"]').onclick = () => start();
     $('[data-a="uwbtn"]').onclick = async () => {
       const o = $('[data-a="uwout"]'), b = $('[data-a="uwbtn"]');
       b.disabled = true; o.textContent = "Reading your usps.com tab(s)…";
@@ -783,7 +803,21 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="cfirst"]').closest("label").style.display = cfg.sites === "usps" && !cfg.nonstop ? "none" : "";   // 24/7 ignores the old Sites choice   // USPS only: no carrier choice        // Track123 only: no USPS option
     $('[data-a="cfirst"]').disabled = run || cfg.useCarrier === false;
     $('[data-a="gentle"]').disabled = run;
-    panel.querySelectorAll("[data-mode]").forEach((x) => { x.classList.toggle("on", (x.dataset.mode === "nonstop") === !!cfg.nonstop); x.disabled = run; });
+    { const md = cfg.nonstop ? "nonstop" : "normal"; $('[data-a="tmtick"]').checked = !!cfg.timed; $('[data-a="tmtick"]').disabled = run; panel.querySelectorAll("[data-mode]").forEach((x) => { x.classList.toggle("on", x.dataset.mode === md); x.disabled = run; }); }
+    { const tmOn = !!(cfg.nonstop && cfg.timed), t = cfg.tm || {};
+      $('[data-a="tmrow"]').style.display = tmOn ? "" : "none";
+      $('[data-a="nsbreakon"]').closest("label").style.display = tmOn ? "none" : "";
+      if (tmOn) {
+        if (document.activeElement !== $('[data-a="tmtz"]')) $('[data-a="tmtz"]').value = t.tz || "America/New_York";
+        if (document.activeElement !== $('[data-a="tmmax"]')) $('[data-a="tmmax"]').value = String(+t.maxH || 0);
+        [0, 1, 2].forEach((i) => { const el = $(`[data-tm="${i}"]`); if (document.activeElement !== el) el.value = (t.times || [])[i] || ""; });
+        const on = !!(tmState.tm && tmState.tm.on), nx = on ? +tmState.next || 0 : 0, zn = t.tz && t.tz !== "local" ? t.tz : undefined;
+        const f = (tz) => new Date(nx).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz });
+        $('[data-a="tmon"]').textContent = on ? "⏱ Save changes" : "⏱ Turn timer on";
+        $('[data-a="tmoff"]').disabled = !on;
+        $('[data-a="tmout"]').innerHTML = on && nx ? `<span class="ok">⏱ Timer is ON</span> · next run <b>${f(zn)}</b>${zn ? ` (${esc(zn.replace(/_/g, " "))})` : ""}${zn ? ` = <b>${f(undefined)}</b> on this PC` : ""}.<br>Keep Chrome open and the PC awake at those times. ▶ Start runs one timed pass right now.`
+          : `Timer is off. Pick the clock and up to 3 start times, then press <b>Turn timer on</b> - the bot uses today's settings (sheet, rows, This PC, usps.com On/Off…) and starts by itself at those times. Each run does one full pass, then the tabs close.`;
+      } }
     $('[data-a="nshint"]').style.display = cfg.nonstop ? "" : "none";
     $('[data-a="nsrow"]').style.display = cfg.nonstop ? "" : "none";
     // 24/7: no "Gentle pace" / "Bot tabs in their own window" choice - tabs open in your window, no random pauses
@@ -793,9 +827,11 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (ub && ub.parentElement) ub.parentElement.style.display = cfg.nonstop ? "none" : ""; void uo; }
     $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
     if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
+    $('[data-a="nsuonly"]').checked = !!cfg.nsUspsOnly; $('[data-a="nsuonly"]').disabled = run;
+    { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = cfg.nonstop ? "" : "none"; sc.parentElement.style.gridTemplateColumns = cfg.nonstop ? "repeat(5,1fr)" : "repeat(4,1fr)"; }   // "changed" is a 24/7 counter
     $('[data-a="nsparts"]').checked = !!cfg.nsParts; $('[data-a="nsparts"]').disabled = run;
     $('[data-a="nsbreakon"]').checked = !!cfg.nsBreakOn; $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn;
-    $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
+    $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false && !cfg.nsUspsOnly ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
     { const off = run ? !!job.uspsOff : !!cfg.uspsOff; panel.querySelectorAll("[data-usps]").forEach((x) => x.classList.toggle("on", (x.dataset.usps === "off") === off)); }
     $('[data-a="rangebox"]').style.display = "";
     $('[data-a="rev"]').style.display = cfg.nonstop ? "none" : "";
@@ -846,11 +882,12 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     if (run) {
       const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : s.site === "t17" ? "17track tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${+s.top || parseInt(s.rows, 10) || ""}" data-rl="${esc(s.rl || "")}" title="${/[–-]/.test(s.rows) && (parseInt(String(s.rows).split(/[–-]/)[1], 10) - (+s.top || 0)) >= (s.n || 0) ? "Rows are spread out (a filter or only blanks): opens the top row of the range" : "Show this row in the sheet"}"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
       cur = `<b>${done}</b> of <b>${total}</b> checked${rate ? ` · <b>${rate}</b>/min` : ""} · <b>${job.left || 0}</b> waiting · ${job.writing || job.pending ? `<b>${job.pending}</b> being written` : "sheet up to date"}${job.round > 1 ? ` · retry round ${job.round}` : ""}${job.active && job.active < job.tabs && Object.values(job.wstate || {}).some((x) => x.site !== "usps") ? ` · <b style="color:var(--gold)">slowed down: ${job.active} of ${job.tabs} tabs</b>` : ""}${job.coolUntil > Date.now() ? ` · break ${Math.ceil((job.coolUntil - Date.now()) / 1000)} s` : ""}${job.ustop ? ` · <b style="color:var(--gold)">usps.com stopped (${job.ustop === "budget" ? "daily limit reached" : "blocked"}) - USPS rows left for “Only blank”</b>` : job.ucap && job.utabs && job.ucap < job.utabs ? ` · <b style="color:var(--gold)">USPS slowed down: up to ${job.ucap} of ${job.utabs} tabs</b>` : ""}${job.ubudget && Object.values(job.wstate || {}).some((x) => x.site === "usps") ? ` · usps.com today ${job.uday || 0}/${job.ubudget}` : ""}${job.ucool > Date.now() ? ` · USPS break ${Math.ceil((job.ucool - Date.now()) / 1000)} s` : ""}<br>${ws.join("<br>")}`;
-      if (job.nonstop) cur = (job.nsBetween ? `<b>🔁 24/7</b> · round ${job.nsRoundNo} done - ${job.nsNextAt > Date.now() + 30000 ? `break, next round at <b>${new Date(job.nsNextAt).toTimeString().slice(0, 5)}</b>` : "next round is starting"} (by itself)` : `<b>🔁 24/7</b> · round ${job.nsRoundNo}${job.nsPartOf > 1 ? ` · part ${job.nsPartNo} of ${job.nsPartOf}` : ""} · new rows are picked up automatically`) + "<br>" + cur;
+      if (job.nonstop && job.timed) cur = `<b>⏱ Timed run</b>${job.nsPartOf > 1 ? ` · part ${job.nsPartNo} of ${job.nsPartOf}` : ""} · one pass, then the tabs close` + "<br>" + cur;
+      else if (job.nonstop) cur = (job.nsBetween ? `<b>🔁 24/7</b> · round ${job.nsRoundNo} done - ${job.nsNextAt > Date.now() + 30000 ? `break, next round at <b>${new Date(job.nsNextAt).toTimeString().slice(0, 5)}</b>` : "next round is starting"} (by itself)` : `<b>🔁 24/7</b> · round ${job.nsRoundNo}${job.nsPartOf > 1 ? ` · part ${job.nsPartNo} of ${job.nsPartOf}` : ""} · new rows are picked up automatically`) + "<br>" + cur;
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
-    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
+    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop && cfg.timed ? `Ready · timed mode · ${nsRange().text} · ${tmState.tm && tmState.tm.on && tmState.next ? "timer ON, next run " + new Date(tmState.next).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "timer is off"}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
     {
       const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
@@ -870,6 +907,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="sDel"]').textContent = t.delivered || 0;
     $('[data-a="sNot"]').textContent = t.notDelivered || 0;
     $('[data-a="sNF"]').textContent = t.notFound || 0;
+    $('[data-a="sChg"]').textContent = t.changed || 0;
   }
 
   // ---------------- problem shipments of the last run (Exception / Failed attempt / Expired / no movement 7+ days) ----------------
@@ -894,7 +932,8 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
   }
 
   // ---------------- start (sheet page or Track123 page) ----------------
-  async function start() {
+  async function start(arm) {
+    if (arm && job.running) { log("Stop the run first, then turn the timer on.", "warn"); return; }
     if (job.running && job.paused) { await bg({ type: "resume" }); return; }
     if (job.running) return;
     if (!cfg.url && !savedSheets().some((x) => x.url)) { log("Set up the Google Sheet first: ⚙ Settings > Google Sheet.", "bad"); openSettings("sheet"); return; }
@@ -923,12 +962,19 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       const nr = nsRange();
       const both = cfg.useCarrier !== false;
       const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
-      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: !!cfg.uspsOff, parts: !!cfg.nsParts, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: [], onlyNF: false, onlyBlank: false, onlyBNF: false, sites: "",
+      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: [], onlyNF: false, onlyBlank: false, onlyBNF: false, sites: "",
         carrierFirst: !!cfg.carrierFirst, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text });
       if (!msg.couriers.length && both) msg.couriers = await courierList();
     }
     // scheduled runs repeat the settings of the last ▶ Start (sheet, rows, speed, sites, USPS…)
     if (!job.canResume && !cfg.nonstop) await store.set("sctrk_lastStart", Object.assign({}, msg, { resume: false, selfTab: null, savedAt: Date.now() }));
+    if (arm) {                // Timed mode: save today's settings and arm the clock - nothing starts now
+      const r0 = await bg({ type: "timerSet", timer: Object.assign({}, cfg.tm, { on: true }), m: Object.assign({}, msg, { resume: false, selfTab: null }) });
+      const st0 = $('[data-a="start"]'); if (st0) st0.disabled = false;
+      if (r0 && r0.ok) log(r0.next ? `⏱ Timer is on - first start ${new Date(r0.next).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (this PC's time). Keep Chrome open.` : "Timer saved, but no start time is set.", r0.next ? "ok" : "warn");
+      else log("Couldn't save the timer.", "bad");
+      render(); return;
+    }
     const r = await bg(msg);
     if (!r.ok && r.error) log("Couldn't start: " + r.error, "bad");
     else if (r && r.ok) job = Object.assign({}, job, { running: true, paused: false });     // show "running" now, the saved state follows
@@ -1638,11 +1684,13 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       chrome.tabs.onUpdated.addListener((_id, ch, t) => { if (t.active && (ch.url || ch.title)) upd(); });
       upd();
     }
+    tmState.tm = await store.get("sctrk_timer", null); tmState.next = await store.get("sctrk_timerNext", 0);
     render(); paintLog();
     if (!WORKS) store.get("sctrk_problems", null).then(paintProbs);
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== "local") return;
       if (ch.sctrk_problems && !WORKS) paintProbs(ch.sctrk_problems.newValue || null);
+      if (ch.sctrk_timer || ch.sctrk_timerNext) { if (ch.sctrk_timer) tmState.tm = ch.sctrk_timer.newValue || null; if (ch.sctrk_timerNext) tmState.next = ch.sctrk_timerNext.newValue || 0; render(); }
       if (ch[JOB_KEY]) { job = ch[JOB_KEY].newValue || {}; render(); if (job.running) maybeWork(); }
       if (ch[LOG_KEY]) { logLines = ch[LOG_KEY].newValue || []; paintLog(); }
       if (ch[CFG_KEY]) { cfg = Object.assign({}, DEFAULTS, ch[CFG_KEY].newValue || {}); if (!String(cfg.url || "").trim()) cfg.url = DEFAULT_URL; render(); }
