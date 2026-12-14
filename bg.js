@@ -126,7 +126,7 @@ function parkUsps(why) {
   log(why === "denied" && S.nonstop
     ? `usps.com answered “Access Denied” - usps.com is stopped for this 24/7 round (Track123 carries on). ${n} USPS row(s) stay as they are; the next round tries usps.com again.`
     : why === "denied"
-    ? `usps.com answered “Access Denied” - it has blocked this PC's internet connection for now. It was still denied after waiting 1 + 2 + 3 hours, so usps.com is stopped for this run. ${n} USPS row(s) stay empty: wait a few hours (best: until tomorrow), check that tools.usps.com opens normally, then run “Only blank” on the Careful speed${t123}.`
+    ? `usps.com answered “Access Denied” - it has blocked this PC's internet connection for now. It was still denied after resting 30 min + 1 h + 1 h + 1 h, so usps.com is stopped for this run. ${n} USPS row(s) stay empty: wait a few hours (best: until tomorrow), check that tools.usps.com opens normally, then run “Only blank” on the Careful speed${t123}.`
     : why === "budget"
     ? `usps.com: today's limit of ${S.ubudget} lookups is reached - stopping usps.com for today. ${n} USPS row(s) stay empty; run “Only blank” tomorrow${t123}.`
     : `usps.com was still blocking after resting 2 + 10 + 20 + 30 min - stopping usps.com for now so it doesn't get worse. ${n} USPS row(s) stay empty; run “Only blank” later${t123}.`, "warn");
@@ -683,9 +683,15 @@ function pace(w, sig, tookAt) {
     if (!S.ucap) S.ucap = un;
     const P = UPACE[S.upace] || UPACE.slow;
     S.rest[w] = Date.now() + rand(P.lo * 1000, P.hi * 1000);   // time between usps.com pages (the pace you chose), different every time
-    if (sig.denied) {                                          // "Access Denied": usps.com has blocked this PC - the WHOLE run stops and the bot tabs close (more tries only make the block last longer)
+    if (sig.denied) {                                          // "Access Denied": usps.com rests 30 min, then 1 h, 1 h, 1 h (Track123 carries on); still denied -> usps.com stops for this run / round
       if (tookAt && tookAt < (S.usince || 0)) return;
-      deniedStop(); return;
+      const k = (S.udenied = (S.udenied || 0) + 1), DEN_MIN = [30, 60, 60, 60];
+      if (k > DEN_MIN.length) { parkUsps("denied"); return; }   // still denied after 30 min + 3 x 1 h: usps.com stops for this run / round
+      const mins = DEN_MIN[k - 1];
+      S.ucap = 1; S.uactive = 1; S.uclean = 0; S.usince = Date.now(); S.uresume = 1; S.ucool = Date.now() + mins * 60000 + rand(0, 120000);
+      S.upace = "steady";
+      log(`🚫 usps.com answered “Access Denied” - it has blocked this connection for now. usps.com rests ${mins >= 60 ? "1 hour" : mins + " min"}, then 1 USPS tab tries one page on the Careful speed and carries on by itself if it loads${k < DEN_MIN.length ? "" : " (last try)"}. Track123 keeps working. Nothing is lost.`, "warn");
+      return;
     }
     if (sig.blank) {                                           // the page stayed blank (even after the tab reloaded it once)
       if (tookAt && tookAt < (S.usince || 0)) return;        // started before the last slow-down: already counted
@@ -971,16 +977,27 @@ async function closeStrays(winId) {
 }
 async function closeWorkers() {
   const ids = Object.keys(S.workers || {}).map(Number);
+  // also every other tab the bot opened that is still around (replaced / lost / left over) - those were what stayed open before
+  const all = ids.concat(Object.keys(botTabs).map(Number).filter((id) => !ids.includes(id)));
   S.workers = {}; S.wsite = {};            // forget them first, so closing them doesn't look like "a tab was closed"
+  botTabs = {}; chrome.storage.local.set({ [BT_KEY]: {} }).catch(() => {});
   try {
     if (S.winId) {
       const w = await chrome.windows.get(S.winId, { populate: true }).catch(() => null);
-      const other = w ? w.tabs.filter((t) => !ids.includes(t.id) && !/^(about:blank|chrome:\/\/newtab)/.test(t.url || "")) : [];
+      const other = w ? w.tabs.filter((t) => !all.includes(t.id) && !/^(about:blank|chrome:\/\/newtab)/.test(t.url || "")) : [];
       if (w && !other.length) { await chrome.windows.remove(S.winId).catch(() => {}); S.winId = null; save(); return; }
     }
-    if (ids.length) await chrome.tabs.remove(ids).catch(() => {});
+    await Promise.all(all.map((id) => chrome.tabs.remove(id).catch(() => {})));     // one by one: a tab that is already gone doesn't stop the others
   } catch {}
   save();
+}
+// bot tabs that are not workers any more (lost track of after a restart / replace) - closed straight away
+async function closeOrphans() {
+  const keep = new Set(Object.keys(S.workers || {}).map(Number)); if (S.winBlank) keep.add(S.winBlank);
+  const now = Date.now(), kill = Object.keys(botTabs).map(Number).filter((id) => !keep.has(id) && now - botTabs[id] > 20000);
+  for (const id of kill) { delete botTabs[id]; await chrome.tabs.remove(id).catch(() => {}); }
+  if (kill.length) { chrome.storage.local.set({ [BT_KEY]: botTabs }).catch(() => {}); log(`Closed ${kill.length} old bot tab${kill.length > 1 ? "s" : ""} that were not working any more.`); }
+  return kill.length;
 }
 
 // ---------------- light pages: the Track123 tabs load without pictures / videos / fonts ----------------
@@ -1074,6 +1091,7 @@ async function openWorkers(n, selfTab) {
     while (uids.length < usNeed) uids.push(await newTab(USPS_HOME));
   }
   S.workers = {}; S.wsite = {};
+  ids.concat(uids).forEach((id) => { if (id !== selfTab) botTabNote(id); });     // reused tabs are the bot's now too (closed at the end)
   ids.concat(uids).forEach((id, i) => {
     const site = i < ids.length ? "track" : "usps";
     S.workers[id] = i + 1; S.wsite[i + 1] = site;
@@ -1216,15 +1234,22 @@ async function startRun(m, sender) {
     if (NS && m.sites !== "usps") {
       const stOf = {}; (r.items || []).forEach((x) => { stOf[x.row] = String(x.status == null ? "" : x.status).toLowerCase().trim(); });
       const uOff = rr ? S.uspsOff : m.uspsOff, later = (S.nsRoundNo || 1) > 1;
-      let nU = 0, nNF = 0, nSkip = 0, nSeen = 0, nOther = 0;
+      let nU = 0, nNF = 0, nSkip = 0, nSeen = 0, nOther = 0, nNFc = 0;
       for (let i = list.length - 1; i >= 0; i--) {
         const x = list[i], isU = usRow(x) || !notUsps(x.car || "", x.tn);
         if (isU) { if (uOff) { list.splice(i, 1); nU++; } else x.nsU = 1; continue; }
         if (m.uspsOnly) { list.splice(i, 1); nOther++; continue; }      // USPS only run: every other carrier is left alone (no Track123, no 17track)
-        if (stOf[x.row] === "not found") { list.splice(i, 1); if (later && !app) nSkip++; else if (t17Seen(x.tn)) nSeen++; else { nfHold.push(x); nNF++; } }
+        if (stOf[x.row] === "not found") {
+          if (later && !app) { list.splice(i, 1); nSkip++; continue; }
+          if (t17Seen(x.tn)) { list.splice(i, 1); nSeen++; continue; }          // fully checked (Track123 + 17track) in the last few days
+          const cc = first ? x.code : x.cc;
+          if (cc && cc !== "usps" && !m.uspsOnly) { x.code = cc; x.cc = cc; x.ccTried = true; x.autoTried = true; nNFc++; continue; }   // Track123 with the sheet's carrier; still Not found -> 17track
+          list.splice(i, 1); nfHold.push(x); nNF++;
+        }
       }
       if (nOther && !app) log(`USPS only run: ${nOther} row${nOther > 1 ? "s" : ""} of other carriers are left as they are (Track123 is not used).`);
       if (nU) log(`usps.com is Off: ${nU} USPS row${nU > 1 ? "s" : ""} left as they are for the USPS run (not tracked on Track123).`);
+      if (nNFc) log(`${nNFc} row${nNFc > 1 ? "s" : ""} already say “Not found” - checked on Track123 again WITH their carrier; still Not found → 17track.`);
       if (nNF) log(`${nNF} row${nNF > 1 ? "s" : ""} already say “Not found” - they go to 17track at the end of this round (not Track123).`);
       if (nSeen) log(`${nSeen} “Not found” row${nSeen > 1 ? "s were" : " was"} already checked on 17track in the last ${T17_RECHECK_DAYS} days - not searched again.`);
       if (nSkip) log(`${nSkip} “Not found” row${nSkip > 1 ? "s" : ""} skipped this round (17track already checked them in round 1).`);
@@ -1382,14 +1407,6 @@ async function fullStop(why) {
   }
   return { ok: true };
 }
-let denyStopping = false;
-function deniedStop() {
-  if (denyStopping || S.stopping || !S.running) return;
-  denyStopping = true;
-  log("🚫 usps.com answered “Access Denied” - it has blocked this PC's internet connection. The whole run is stopped and the bot tabs are closing, so the block doesn't get worse. Everything already tracked is written to the sheet." + (S.timed ? " The timer stays on - the next timed run tries again." : ""), "bad");
-  notify("ShipCube Tracking Bot - usps.com said Access Denied", "The run was stopped and the bot tabs closed. Wait a few hours before the next run.");
-  fullStop("usps.com said “Access Denied” - run stopped").catch(() => {}).finally(() => { denyStopping = false; S.nsBetween = false; save(true); });
-}
 
 // ---------------- messages ----------------
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -1464,6 +1481,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     case "setTabs": return go(async () => {     // change the number of Track123 tabs during a run (paused or not)
       if (!S.running) return { ok: true };
+      await closeOrphans();                    // count only the tabs that really work - lost ones are closed, never "topped up" by new ones
       const n = Math.max(1, Math.min(MAX_TABS, +msg.tabs || 1));
       const mine = Object.entries(S.workers || {}).filter(([, w]) => ((S.wsite || {})[w] || "track") === "track" && !(S.retire || {})[w])
         .map(([tid, w]) => [+tid, +w]).sort((a, b) => a[1] - b[1]);

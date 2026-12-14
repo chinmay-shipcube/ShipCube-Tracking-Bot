@@ -461,6 +461,7 @@
         #sctrk-bot .seg button[data-mode].on{background:var(--blue);color:#fff}
         #sctrk-bot .seg button[data-usps="on"].on{background:var(--teal);color:#fff}
         #sctrk-bot .seg button[data-usps="off"].on{background:#DC2626;color:#fff}
+        #sctrk-bot .seg button[data-usps="only"].on{background:#7C3AED;color:#fff}
         #sctrk-bot.dark .seg button[data-mode].on{background:var(--blue);color:#fff}
         #sctrk-bot.dark .seg button[data-what].on{background:var(--blue);color:#fff}
         #sctrk-bot.dark .seg button[data-site].on{background:var(--teal);color:#fff}
@@ -506,7 +507,6 @@
               <select data-a="nsbreak" style="font-weight:600"><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label>
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="For a very big sheet (100k+ rows): the bot reads and tracks 50,000 rows at a time, then the next 50,000, and so on. Lighter on memory, quicker to start. A round = all the parts. Change it only while the bot is stopped."><input type="checkbox" data-a="nsparts"> Work in parts of 50,000 rows</label>
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Run only at the clock times you set (for example US morning and US night): one full pass each time, then the tabs close. Fewer hours on Track123 and usps.com = less chance of a block. Tick it to show the timer settings."><input type="checkbox" data-a="tmtick"> Timed runs (set clock times)</label>
-            <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Track only the USPS rows on usps.com. Track123 and 17track are not used at all, and the rows of other carriers are left as they are. Change it only while the bot is stopped."><input type="checkbox" data-a="nsuonly"> USPS only (usps.com, no Track123)</label>
           </div>
           <div data-a="tmrow" style="display:none;margin-top:8px">
             <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
@@ -519,7 +519,7 @@
             <div class="row" style="margin-top:6px;gap:8px"><button class="p" data-a="tmon">⏱ Turn timer on</button><button data-a="tmoff">Turn timer off</button></div>
             <div class="muted" data-a="tmout" style="font-size:11.5px;margin-top:4px"></div></div>
           <div class="row" data-a="usrow" style="display:none;margin-top:8px;gap:10px"><span class="lbl" style="margin:0">usps.com</span>
-            <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1">On</button><button data-usps="off" style="flex:1">Off</button></div></div>
+            <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1">On</button><button data-usps="off" style="flex:1">Off</button><button data-usps="only" style="flex:1" title="USPS only: just the USPS rows on usps.com - no Track123, no 17track, other carriers are left as they are. Choose it while the bot is stopped.">USPS only</button></div></div>
           <div class="muted" data-a="nshint" style="display:none;font-size:11.5px;margin-top:6px">🔁 Round after round. Every row once per round (Delivered skipped); new rows at the bottom are picked up within 5 min; Track123 and usps.com work at the same time. Use From / To below to limit the rows (empty = whole sheet). Check and Sites aren't used.</div></div>
         <div class="sec"><div class="sec-t">⚡ Speed</div>
         <div class="row" style="justify-content:space-between">
@@ -669,11 +669,11 @@
     $('[data-a="tmon"]').onclick = async () => { await tmSave(); if (!cfg.tm.times.some(Boolean)) { log("Set at least one start time first.", "bad"); return; } await start(true); };
     $('[data-a="tmoff"]').onclick = async () => { await bg({ type: "timerOff" }); log("⏱ Timer is off.", "ok"); };
     $('[data-a="tmtick"]').onchange = async (e) => { cfg.timed = !!e.target.checked; await saveCfg(); if (!cfg.timed) await bg({ type: "timerOff" }); render(); };
-    $('[data-a="nsuonly"]').onchange = async (e) => { cfg.nsUspsOnly = !!e.target.checked; await saveCfg(); render(); };
     $('[data-a="nsparts"]').onchange = async (e) => { cfg.nsParts = !!e.target.checked; await saveCfg(); };
     $('[data-a="nsbreakon"]').onchange = async (e) => { cfg.nsBreakOn = !!e.target.checked; if (cfg.nsBreakOn && !(+cfg.nsBreak > 0)) cfg.nsBreak = 5; await saveCfg(); $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn; if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
     panel.querySelectorAll("[data-usps]").forEach((x) => x.onclick = async () => {
-      cfg.uspsOff = x.dataset.usps === "off"; await saveCfg();
+      if (job.running && (x.dataset.usps === "only" || cfg.nsUspsOnly)) { log("USPS only can be switched on or off only while the bot is stopped.", "warn"); return; }
+      cfg.nsUspsOnly = x.dataset.usps === "only"; cfg.uspsOff = x.dataset.usps === "off"; await saveCfg();
       if (job.running) await bg({ type: "setUsps", on: !cfg.uspsOff });
       render();
     });
@@ -827,12 +827,12 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (ub && ub.parentElement) ub.parentElement.style.display = cfg.nonstop ? "none" : ""; void uo; }
     $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
     if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
-    $('[data-a="nsuonly"]').checked = !!cfg.nsUspsOnly; $('[data-a="nsuonly"]').disabled = run;
     { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = cfg.nonstop ? "" : "none"; sc.parentElement.style.gridTemplateColumns = cfg.nonstop ? "repeat(5,1fr)" : "repeat(4,1fr)"; }   // "changed" is a 24/7 counter
     $('[data-a="nsparts"]').checked = !!cfg.nsParts; $('[data-a="nsparts"]').disabled = run;
     $('[data-a="nsbreakon"]').checked = !!cfg.nsBreakOn; $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn;
-    $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false && !cfg.nsUspsOnly ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
-    { const off = run ? !!job.uspsOff : !!cfg.uspsOff; panel.querySelectorAll("[data-usps]").forEach((x) => x.classList.toggle("on", (x.dataset.usps === "off") === off)); }
+    $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
+    { const off = run ? !!job.uspsOff : !!cfg.uspsOff, sel = cfg.nsUspsOnly ? "only" : off ? "off" : "on";
+      panel.querySelectorAll("[data-usps]").forEach((x) => { x.classList.toggle("on", x.dataset.usps === sel); x.disabled = run && (cfg.nsUspsOnly ? x.dataset.usps !== "only" : x.dataset.usps === "only"); }); }
     $('[data-a="rangebox"]').style.display = "";
     $('[data-a="rev"]').style.display = cfg.nonstop ? "none" : "";
     if (cfg.nonstop) $('[data-a="dir"]').textContent = nsRange().text + (cfg.to ? "" : " · new rows at the bottom are picked up");
@@ -1161,13 +1161,13 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       }
       if (!det) { noStatus++; rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: it.code || "", cc: it.cc, ccTried: it.ccTried, autoTried: it.autoTried, tries: (it.tries || 0) + 1 })); continue; }
       // auto-detect said "Not found" and the sheet names a carrier: check it again with that carrier (at the end of the run)
-      if (!job.nonstop && !b.code && /^not found$/i.test(det) && rowsByTn.get(tn)[0].cc && !rowsByTn.get(tn)[0].ccTried) {   // 24/7: no second Track123 try - straight to 17track
+      if (!b.code && /^not found$/i.test(det) && rowsByTn.get(tn)[0].cc && rowsByTn.get(tn)[0].cc !== "usps" && !rowsByTn.get(tn)[0].ccTried) {   // Normal and 24/7: auto-detect said Not found -> Track123 again with the sheet's carrier, then 17track
         rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: it.cc, cc: it.cc, ccTried: true, autoTried: true, tries: it.tries || 0 }));
         continue;
       }
       // carrier chosen from the sheet but Track123 says "Not found": the sheet's carrier may be wrong - try auto-detect once
-      if (!job.nonstop && b.code && /^not found$/i.test(det) && !rowsByTn.get(tn)[0].autoTried) {
-        rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", autoTried: true, tries: it.tries || 0 }));
+      if (b.code && /^not found$/i.test(det) && !rowsByTn.get(tn)[0].autoTried) {
+        rowsByTn.get(tn).forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", cc: it.cc || b.code, ccTried: true, autoTried: true, tries: it.tries || 0 }));   // the carrier was tried already - after auto-detect it goes to 17track
         continue;
       }
       // Not found on Track123 -> 17track; if 17track can't find it either the row says "Not found" (red)
