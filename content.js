@@ -506,6 +506,8 @@
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Tick it to rest between rounds. Untick = the next round starts straight away. New rows are still picked up during a break. You can change it during a run."><input type="checkbox" data-a="nsbreakon"> Break between rounds
               <select data-a="nsbreak" style="font-weight:600"><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select></label>
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="For a very big sheet (100k+ rows): the bot reads and tracks 50,000 rows at a time, then the next 50,000, and so on. Lighter on memory, quicker to start. A round = all the parts. Change it only while the bot is stopped."><input type="checkbox" data-a="nsparts"> Work in parts of 50,000 rows</label>
+            <label style="font-size:12px" title="Track only the rows whose Status is this one (for example only In transit). All statuses = every row except Delivered. Choose it while the bot is stopped.">Status
+              <select data-a="nsst" style="font-weight:600"><option value="">All statuses</option><option value="__blank">Blank (no status yet)</option><option value="__bnf">Blank + Not found</option><option value="in transit">In transit</option><option value="info received">Info received</option><option value="out for delivery">Out for delivery</option><option value="exception">Exception</option><option value="failed attempt|failed">Failed attempt</option><option value="available for pickup">Available for pickup</option><option value="expired">Expired</option><option value="not found">Not found</option></select></label>
             <label style="font-size:12px;display:flex;align-items:center;gap:6px" title="Run only at the clock times you set (for example US morning and US night): one full pass each time, then the tabs close. Fewer hours on Track123 and usps.com = less chance of a block. Tick it to show the timer settings."><input type="checkbox" data-a="tmtick"> Timed runs (set clock times)</label>
           </div>
           <div data-a="tmrow" style="display:none;margin-top:8px">
@@ -542,9 +544,8 @@
         <div class="row" data-a="rangerow" style="display:none;margin-top:5px;gap:6px"><button data-a="rapply" title="While the bot runs: use the rows in the boxes above from now on. The tabs keep working, rows already done are skipped.">↻ Apply new range</button><button data-a="rclear" title="While the bot runs: remove the range - the whole sheet, until no orders are left.">✕ Remove range</button></div></div>
         </div>
         <div class="sec" data-a="whatsec"><div class="sec-t">🔎 What to check</div>
-        <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Check</span>
-          <div class="seg" title="All rows, or a 'Not found run': only rows whose Status says Not found, tracked again with the carrier from the Carrier column">
-            <button data-what="all">All rows</button><button data-what="blank" title="Only rows whose Status cell is empty - fills the gaps">Only blank</button><button data-what="nf">Only “Not found”</button><button data-what="bnf" title="Rows whose Status is empty OR says Not found - both in one run">Blank + Not found</button></div></div>
+        <div class="row" style="margin-top:8px;gap:6px" title="Which rows to track: all rows (except Delivered), only empty ones, only Not found, or only one status such as In transit."><span class="lbl" style="margin:0">Check</span>
+          <select data-a="nst" style="font-weight:600;flex:1"><option value="">All statuses</option><option value="__blank">Blank (no status yet)</option><option value="__bnf">Blank + Not found</option><option value="in transit">In transit</option><option value="info received">Info received</option><option value="out for delivery">Out for delivery</option><option value="exception">Exception</option><option value="failed attempt|failed">Failed attempt</option><option value="available for pickup">Available for pickup</option><option value="expired">Expired</option><option value="not found">Not found</option></select></div>
         <div class="row" style="margin-top:8px;gap:6px"><span class="lbl" style="margin:0">Sites</span>
           <div class="seg" title="Both = one run does Track123 and usps.com together. To run two at once (e.g. in a second Chrome profile or on another PC), give one run 'Track123 only' and the other 'USPS only' - they never touch the same rows.">
             <button data-site="">Both</button><button data-site="track">Track123 only</button><button data-site="usps">USPS only</button></div></div>
@@ -668,6 +669,10 @@
     ['[data-a="tmtz"]', '[data-a="tmmax"]', '[data-tm="0"]', '[data-tm="1"]', '[data-tm="2"]'].forEach((q) => { $(q).onchange = tmSave; });
     $('[data-a="tmon"]').onclick = async () => { await tmSave(); if (!cfg.tm.times.some(Boolean)) { log("Set at least one start time first.", "bad"); return; } await start(true); };
     $('[data-a="tmoff"]').onclick = async () => { await bg({ type: "timerOff" }); log("⏱ Timer is off.", "ok"); };
+    panel.querySelectorAll('[data-a="nsst"], [data-a="nst"]').forEach((el) => el.onchange = async (e) => {
+      const v = e.target.value || ""; cfg.nsStatus = v; cfg.onlyBlank = v === "__blank"; cfg.onlyNF = v === "not found"; cfg.onlyBNF = v === "__bnf";
+      await saveCfg(); render();
+    });
     $('[data-a="tmtick"]').onchange = async (e) => { cfg.timed = !!e.target.checked; await saveCfg(); if (!cfg.timed) await bg({ type: "timerOff" }); render(); };
     $('[data-a="nsparts"]').onchange = async (e) => { cfg.nsParts = !!e.target.checked; await saveCfg(); };
     $('[data-a="nsbreakon"]').onchange = async (e) => { cfg.nsBreakOn = !!e.target.checked; if (cfg.nsBreakOn && !(+cfg.nsBreak > 0)) cfg.nsBreak = 5; await saveCfg(); $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn; if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
@@ -746,6 +751,9 @@
   // a stopped / unfinished run can only be continued with the SAME rows - other rows in the boxes mean a new run
   const canCont = () => !!job.canResume && (!job.rangeText || job.rangeText === describeRange());
   // 24/7 rows: From / To (either order), always top → bottom; no To = to the end, and new rows at the bottom are picked up
+  const stVal = () => (cfg.nsStatus !== undefined && cfg.nsStatus !== null ? cfg.nsStatus : cfg.onlyBNF ? "__bnf" : cfg.onlyNF ? "not found" : cfg.onlyBlank ? "__blank" : "");   // the "Check" / "Status" choice (Normal + 24/7)
+  const stList = () => { const v = stVal(); return v && !/^__/.test(v) && v !== "not found" ? v.split("|") : []; };      // one status (In transit …) -> sheet filter
+  const nsStText = () => { const ss = panel && panel.querySelector('[data-a="nsst"]'), v = stVal(); if (!v || !ss) return ""; const o = [...ss.options].find((x) => x.value === v); return o ? " · only " + o.text : ""; };
   const nsRange = () => {
     let f = +cfg.from || 0, t = +cfg.to || 0;
     if (f && t && f > t) [f, t] = [t, f];
@@ -772,6 +780,7 @@
     if (SITE === "side") { document.documentElement.style.background = dark ? "#0D1729" : "#fff"; if (document.body) document.body.style.background = dark ? "#0D1729" : "#fff"; }
   }
   function render() {
+    { const v0 = stVal(); cfg.onlyBlank = v0 === "__blank"; cfg.onlyNF = v0 === "not found"; cfg.onlyBNF = v0 === "__bnf"; }   // the Check / Status list decides
     applyTheme();
     if (!panel || WORKS) return;
     const run = !!job.running;
@@ -828,6 +837,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
     if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
     { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = cfg.nonstop ? "" : "none"; sc.parentElement.style.gridTemplateColumns = cfg.nonstop ? "repeat(5,1fr)" : "repeat(4,1fr)"; }   // "changed" is a 24/7 counter
+    panel.querySelectorAll('[data-a="nsst"], [data-a="nst"]').forEach((ss) => { if (document.activeElement !== ss) ss.value = stVal(); if (ss.selectedIndex < 0) ss.value = ""; ss.disabled = run; });
     $('[data-a="nsparts"]').checked = !!cfg.nsParts; $('[data-a="nsparts"]').disabled = run;
     $('[data-a="nsbreakon"]').checked = !!cfg.nsBreakOn; $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn;
     $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
@@ -835,7 +845,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       panel.querySelectorAll("[data-usps]").forEach((x) => { x.classList.toggle("on", x.dataset.usps === sel); x.disabled = run && (cfg.nsUspsOnly ? x.dataset.usps !== "only" : x.dataset.usps === "only"); }); }
     $('[data-a="rangebox"]').style.display = "";
     $('[data-a="rev"]').style.display = cfg.nonstop ? "none" : "";
-    if (cfg.nonstop) $('[data-a="dir"]').textContent = nsRange().text + (cfg.to ? "" : " · new rows at the bottom are picked up");
+    if (cfg.nonstop) $('[data-a="dir"]').textContent = nsRange().text + nsStText() + (cfg.to ? "" : " · new rows at the bottom are picked up");
     $('[data-a="whatsec"]').style.display = cfg.nonstop ? "none" : "";
     // 24/7 has its own rules: no carrier-first choice, no "USPS rows" choice (the usps.com On/Off switch does it), no restart button
     if (cfg.nonstop) {
@@ -887,7 +897,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
-    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop && cfg.timed ? `Ready · timed mode · ${nsRange().text} · ${tmState.tm && tmState.tm.on && tmState.next ? "timer ON, next run " + new Date(tmState.next).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "timer is off"}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : ""}${describeRange()}`;
+    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop && cfg.timed ? `Ready · timed mode · ${nsRange().text} · ${tmState.tm && tmState.tm.on && tmState.next ? "timer ON, next run " + new Date(tmState.next).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "timer is off"}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : stList().length ? nsStText().replace(" · ", "") + " rows · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
     {
       const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
@@ -933,6 +943,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
 
   // ---------------- start (sheet page or Track123 page) ----------------
   async function start(arm) {
+    { const v0 = stVal(); cfg.onlyBlank = v0 === "__blank"; cfg.onlyNF = v0 === "not found"; cfg.onlyBNF = v0 === "__bnf"; }   // the Check / Status list decides
     if (arm && job.running) { log("Stop the run first, then turn the timer on.", "warn"); return; }
     if (job.running && job.paused) { await bg({ type: "resume" }); return; }
     if (job.running) return;
@@ -953,7 +964,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     const prefixRules = String(cfg.prefixMap || "").split(/\n/).map((l) => l.split("=")).filter((p) => p.length === 2)
       .map(([a, c]) => [a.trim().toUpperCase(), c.trim()]).filter(([a, c]) => a && c);
     const couriers = cfg.useCarrier === false || job.canResume || cfg.sites === "usps" ? [] : await courierList();
-    const only = cfg.onlyNF && !cfg.onlyBNF ? ["not found"] : [];
+    const only = cfg.onlyNF && !cfg.onlyBNF ? ["not found"] : stList();      // one status (In transit, Info received …) from the Check list
     const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
@@ -962,8 +973,8 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       const nr = nsRange();
       const both = cfg.useCarrier !== false;
       const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
-      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: [], onlyNF: false, onlyBlank: false, onlyBNF: false, sites: "",
-        carrierFirst: !!cfg.carrierFirst, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text });
+      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: stVal() === "not found" ? ["not found"] : stList(), onlyNF: false, onlyBlank: stVal() === "__blank", onlyBNF: stVal() === "__bnf", sites: "",
+        carrierFirst: !!cfg.carrierFirst, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() });
       if (!msg.couriers.length && both) msg.couriers = await courierList();
     }
     // scheduled runs repeat the settings of the last ▶ Start (sheet, rows, speed, sites, USPS…)

@@ -1240,7 +1240,7 @@ async function startRun(m, sender) {
         if (isU) { if (uOff) { list.splice(i, 1); nU++; } else x.nsU = 1; continue; }
         if (m.uspsOnly) { list.splice(i, 1); nOther++; continue; }      // USPS only run: every other carrier is left alone (no Track123, no 17track)
         if (stOf[x.row] === "not found") {
-          if (later && !app) { list.splice(i, 1); nSkip++; continue; }
+          if (later && !app && !(m.only || []).includes("not found")) { list.splice(i, 1); nSkip++; continue; }   // (a “Not found” status run keeps them every round)
           if (t17Seen(x.tn)) { list.splice(i, 1); nSeen++; continue; }          // fully checked (Track123 + 17track) in the last few days
           const cc = first ? x.code : x.cc;
           if (cc && cc !== "usps" && !m.uspsOnly) { x.code = cc; x.cc = cc; x.ccTried = true; x.autoTried = true; nNFc++; continue; }   // Track123 with the sheet's carrier; still Not found -> 17track
