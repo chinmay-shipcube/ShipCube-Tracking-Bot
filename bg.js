@@ -1287,7 +1287,9 @@ async function startRun(m, sender) {
     if (S.ubudget && (list.some((x) => x.usps) || list.some(isUsps))) log(`usps.com limit: ${S.ubudget} lookups per day on this PC (${ubud.day === today() ? ubud.n : 0} used today).`);
     const rest = list.filter((x) => !isUsps(x));
     rest.forEach((x) => { delete x.car; });          // only usps.com rows need the carrier text later - keeps the saved run small
-    S.queue = first ? byCarrier(rest) : rest; S.pos = 0;
+    // carrier-wise rows (a carrier-first run, or 24/7 "Not found" rows checked with their carrier) are grouped by carrier -
+    // one Track123 page = one carrier, so mixed in row order they made pages of only 1-2 numbers
+    S.queue = first || rest.some((x) => x.code) ? byCarrier(rest) : rest; S.pos = 0;
     S.total = rrDone + S.queue.length + S.uq.length;
     nfHold.forEach((x) => q17Add({ row: x.row, tn: x.tn, t17tries: 0 })); S.total += nfHold.length;
     const added = S.queue.length + S.uq.length + nfHold.length;
