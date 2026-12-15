@@ -9,18 +9,22 @@
 //
 // Also: talks to the Apps Script web app (only Apps Script /exec links), keeps the shared log.
 
+// ===== TWO BOTS IN ONE: makeBot("m") = Track123 + AfterShip, makeBot("u") = USPS bot (usps.com). Each has its own state, log,
+// tabs, 24/7 run, timer and auto-restart - they work at the same time and never touch each other's tabs. =====
+function makeBot(BOT) {
+const SFX = BOT === "u" ? "_u" : "";
 const ALLOWED = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(\?.*)?$/;
 const TRACK_URLS = ["https://www.track123.com/*", "https://track123.com/*"];
 const TRACK_URL = "https://www.track123.com/track?trackNos=";
-const JOB_KEY = "sctrk_job", Q_KEY = "sctrk_q", LOG_KEY = "sctrk_log";
+const JOB_KEY = ("sctrk_job" + SFX), Q_KEY = ("sctrk_q" + SFX), LOG_KEY = ("sctrk_log" + SFX);
 const VALID_TN = /^[A-Za-z0-9-]{5,50}$/;
 const MAX_BLANK = 8;      // a USPS number is put back this many times when usps.com shows a blank page
 const RETRY_WAIT = 0;      // a number with no status waits 5 min before its next try: Track123 keeps asking the carrier in the background and has the answer by then
 const BATCH = 100, MAX_TRIES = 5, WRITE_CHUNK = 400, MAX_TABS = 10;
 // USPS rows (Carrier column = USPS / shippo__usps / endicia) are tracked on usps.com, 35 per page
 const USPS_URL = "https://tools.usps.com/go/TrackConfirmAction?tLabels=", USPS_BATCH = 35, USPS_HOME = "https://tools.usps.com/tracking/";
-// 17track: numbers Track123 said "Not found" twice - 40 per page, one tab
-const T17_URL = "https://t.17track.net/en#nums=", T17_BATCH = 40, T17_HOME = "https://t.17track.net/en", T17_MAX = 2;
+// AfterShip: numbers Track123 said "Not found" twice - 40 per page, one tab
+const T17_URL = "https://www.aftership.com/track?t=", T17_BATCH = 20, T17_HOME = "https://www.aftership.com/track", T17_MAX = 2;   // "t17" = the Not found site: AfterShip, 20 numbers per page
 
 // ---------------- state (kept in memory, saved so a sleeping service worker picks up where it was) ----------------
 let S = null;
@@ -35,7 +39,7 @@ const fresh = () => ({
   gentle: true, rest: {}, active: 2, cool: { until: 0, level: 0, clean: 0 },   // pacing: pauses + automatic slow-down
   uq: [], upos: 0, utabs: 1, ucool: 0, wsite: {},     // the USPS queue + which site each worker tab is on
   db: false, dbLeft: [], dbSynced: 0, dbAlert: "", dbBusy: false,   // database sync: rows still to write, rows written
-  q17: [], q17pos: 0, uspsOff: false,                 // 17track queue · usps.com switched off for this run (panel switch)
+  q17: [], q17pos: 0, uspsOff: false,                 // AfterShip queue · usps.com switched off for this run (panel switch)
   ucap: 0, ublank: 0, ustop: "", ubudget: 3000,          // USPS pacing: tab ceiling, blank pages in a row, why usps.com was stopped, daily limit
 });
 const canRetry = (x) => (x.tries || 0) < MAX_TRIES && (x.blank || 0) < MAX_BLANK && !(S.ustop && x.site === "usps");
@@ -65,7 +69,7 @@ function ctrAdd(site, st, n) {
     chrome.storage.local.set({ [CT_KEY]: ctr }).catch(() => {});
   }, 3000);
 }
-const PROB_KEY = "sctrk_problems", STUCK_DAYS = 7;
+const PROB_KEY = ("sctrk_problems" + SFX), STUCK_DAYS = 7;
 const daysSince = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return 0; return Math.floor((Date.now() - new Date(+m[1], +m[2] - 1, +m[3]).getTime()) / 864e5); };
 // a written row worth a look: Exception / Failed attempt / Expired / returned, or no movement for 7+ days
 function checkProblem(w) {
@@ -132,8 +136,8 @@ function parkUsps(why) {
     : `usps.com was still blocking after resting 2 + 10 + 20 + 30 min - stopping usps.com for now so it doesn't get worse. ${n} USPS row(s) stay empty; run “Only blank” later${t123}.`, "warn");
   save(true); checkFinish();
 }
-const RC_KEY = "sctrk_rc";     // this run's rows (for the final sweep) - kept apart, it's big and doesn't change
-const ready = chrome.storage.local.get([Q_KEY, RC_KEY]).then((r) => { S = Object.assign(fresh(), r[Q_KEY] || {}); S.runCode = r[RC_KEY] || null; S.writing = false; if (S.buffer.length) flush(); });
+const RC_KEY = ("sctrk_rc" + SFX);     // this run's rows (for the final sweep) - kept apart, it's big and doesn't change
+const ready = chrome.storage.local.get([Q_KEY, RC_KEY]).then((r) => { S = Object.assign(fresh(), r[Q_KEY] || {}); S.runCode = r[RC_KEY] || null; S.writing = false; if (S.stopping) { S.stopping = false; S.running = false; S.paused = false; S.pausedBy = ""; S.note = "Stopped"; S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.inflight = {}; setTimeout(() => { try { closeWorkers(); } catch {} }, 1000); } if (S.buffer.length) flush(); })   // a Stop that was cut off (Chrome put the bot to sleep) is finished now - before, it blocked Stop / Start for good;
 let saveT = null, lastHeavy = 0;
 // The run's whole list (up to 100k+ rows) is big: writing it on every change keeps Chrome's disk and CPU busy.
 // Big runs save the list at most every 20 s (and always on Start / Pause / Stop); the small numbers for the panel are saved every time.
@@ -526,12 +530,12 @@ const timedLast = () => !!S.timed && !(+S.nsPartNext > 0);
 const nsKeep = () => !!S.nonstop && !timedLast();
 function checkFinish() {
   if (S.nsBetween || S.nsBusy) return;     // 24/7: between two rounds
-  if (S.running && nsKeep()) {          // 24/7: fewer than 40 Not found numbers left - they wait (next round / part) for a full 17track page
+  if (S.running && nsKeep()) {          // 24/7: fewer than 40 Not found numbers left - they wait (next round / part) for a full AfterShip page
     const pend = Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
-    if (pend > 0 && pend < T17_BATCH && track123Left() === 0 && !Object.keys(S.inflight).some((k) => (S.wsite || {})[k] === "t17")) {
+    if (pend > 0 && +S.nsPartNext > 0 && track123Left() === 0 && !Object.keys(S.inflight).some((k) => (S.wsite || {})[k] === "t17")) {   // more parts follow: AfterShip does them at the end of the round
       S.q17carry = (S.q17carry || []).concat(S.q17.slice(S.q17pos)); S.q17pos = S.q17.length;
       S.total = Math.max(0, (S.total || 0) - pend);
-      log(`${pend} Not found number${pend > 1 ? "s wait" : " waits"} for 17track until 40 are collected (next part / round).`);
+      log(`${pend} Not found number${pend > 1 ? "s wait" : " waits"} for AfterShip until 40 are collected (next part / round).`);
     }
   }
   if (!S.running || qLeft() > 0 || Object.keys(S.inflight).length) return;
@@ -600,7 +604,7 @@ function checkFinish() {
   closeWorkers();
   const wasTimed = !!S.timed;
   S.running = false; S.finishing = false; S.note = "Finished ✓ - " + (S.doneText || ""); S.finishedAt = Date.now(); S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.wstate = {};
-  if (wasTimed) { S.nonstop = false; planTimer().then((w) => { log(w ? `⏱ Timed run finished - tabs closed. Next start: ${new Date(w).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (this PC's time).` : "⏱ Timed run finished - tabs closed. The timer is off.", "ok"); }).catch(() => {}); }
+  if (wasTimed) { arSet({ want: false }); S.nonstop = false; planTimer().then((w) => { log(w ? `⏱ Timed run finished - tabs closed. Next start: ${new Date(w).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (this PC's time).` : "⏱ Timed run finished - tabs closed. The timer is off.", "ok"); }).catch(() => {}); }
   save(true);
 }
 
@@ -685,12 +689,10 @@ function pace(w, sig, tookAt) {
     S.rest[w] = Date.now() + rand(P.lo * 1000, P.hi * 1000);   // time between usps.com pages (the pace you chose), different every time
     if (sig.denied) {                                          // "Access Denied": usps.com rests 30 min, then 1 h, 1 h, 1 h (Track123 carries on); still denied -> usps.com stops for this run / round
       if (tookAt && tookAt < (S.usince || 0)) return;
-      const k = (S.udenied = (S.udenied || 0) + 1), DEN_MIN = [30, 60, 60, 60];
-      if (k > DEN_MIN.length) { parkUsps("denied"); return; }   // still denied after 30 min + 3 x 1 h: usps.com stops for this run / round
-      const mins = DEN_MIN[k - 1];
+      const k = (S.udenied = (S.udenied || 0) + 1), mins = 45;      // usps.com rests 45 min and tries again - as often as needed (it never gives up by itself)
       S.ucap = 1; S.uactive = 1; S.uclean = 0; S.usince = Date.now(); S.uresume = 1; S.ucool = Date.now() + mins * 60000 + rand(0, 120000);
       S.upace = "steady";
-      log(`🚫 usps.com answered “Access Denied” - it has blocked this connection for now. usps.com rests ${mins >= 60 ? "1 hour" : mins + " min"}, then 1 USPS tab tries one page on the Careful speed and carries on by itself if it loads${k < DEN_MIN.length ? "" : " (last try)"}. Track123 keeps working. Nothing is lost.`, "warn");
+      log(`🚫 usps.com answered “Access Denied” - it has blocked this connection for now. usps.com rests ${mins >= 60 ? "1 hour" : mins + " min"}, then 1 USPS tab tries one page on the Careful speed and carries on by itself if it loads (try ${k}). Nothing is lost.`, "warn");
       return;
     }
     if (sig.blank) {                                           // the page stayed blank (even after the tab reloaded it once)
@@ -785,7 +787,7 @@ async function watchdog() {
       const site = (S.wsite || {})[w] || "track", b = S.inflight[w];
       const last = Math.max(contact[w] || 0, b ? b.seen || b.at || 0 : 0, S.startedAt || 0, S.resumedAt || 0);
       if (t - last < STALE[site]) continue;
-      const name = `${site === "usps" ? "USPS tab" : site === "t17" ? "17track tab" : "Tab"} ${w}`, home = site === "usps" ? USPS_HOME : site === "t17" ? T17_HOME : "https://www.track123.com/track";
+      const name = `${site === "usps" ? "USPS tab" : site === "t17" ? "AfterShip tab" : "Tab"} ${w}`, home = site === "usps" ? USPS_HOME : site === "t17" ? T17_HOME : "https://www.track123.com/track";
       const n = (S.fix[w] = (S.fix[w] || 0) + 1);
       contact[w] = t; if (b) b.seen = t;
       if (n >= 3 && b) {          // still nothing: hand the rows back so other tabs / a later round do them
@@ -818,10 +820,10 @@ async function watchdog() {
   } finally { fixing = false; }
 }
 setInterval(() => { ready.then(watchdog); }, 15000);
-try { chrome.alarms.create("sctrk_watch", { periodInMinutes: 0.5 }); chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_watch") { ready.then(watchdog); ready.then(nsTick); tabJanitor(); timerCheck().catch(() => {}); } }); } catch {}
+try { chrome.alarms.create("sctrk_watch", { periodInMinutes: 0.5 }); chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_watch") { ready.then(watchdog); ready.then(nsTick); tabJanitor(); autoRestart().catch(() => {}); timerCheck().catch(() => {}); } }); } catch {}
 
 // ---------------- 24/7 mode: the whole sheet in rounds, every row once per round, new rows picked up within ~5 min ----------------
-const NS_KEY = "sctrk_nsmsg", NS_MIN_ROUND = 0, NS_NEWROWS = 5 * 60000, PART_SIZE = 50000;   // 24/7 "work in parts": 50,000 sheet rows at a time
+const NS_KEY = ("sctrk_nsmsg" + SFX), NS_MIN_ROUND = 0, NS_NEWROWS = 5 * 60000, PART_SIZE = 50000;   // 24/7 "work in parts": 50,000 sheet rows at a time
 async function nsMsg() { try { return (await chrome.storage.local.get(NS_KEY))[NS_KEY] || null; } catch { return null; } }
 // one 24/7 tick at a time: the 30 s alarm and the "no break" timer could both start the next part / round at the same moment
 // (that started a part twice - "part 3 of 2")
@@ -885,10 +887,10 @@ async function ensureUspsTabs() {
   } finally { openingUsps = false; }
 }
 
-// ---------------- 17track queue + its tab ----------------
+// ---------------- AfterShip queue + its tab ----------------
 const nowStr = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-// a number for 17track; after T17_MAX tries without an answer it keeps Track123's "Not found" (no red - 17track never really said so)
-// 17track already said "Not found" for these numbers: they are not sent there again for T17_RECHECK_DAYS days (remembered on this PC)
+// a number for AfterShip; after T17_MAX tries without an answer it keeps Track123's "Not found" (no red - AfterShip never really said so)
+// AfterShip already said "Not found" for these numbers: they are not sent there again for T17_RECHECK_DAYS days (remembered on this PC)
 const T17_SEEN_KEY = "sctrk_t17seen", T17_RECHECK_DAYS = 3;
 let t17seen = {}, t17saveT = 0;
 chrome.storage.local.get(T17_SEEN_KEY).then((r) => { t17seen = Object.assign(r[T17_SEEN_KEY] || {}, t17seen); }).catch(() => {});
@@ -903,11 +905,11 @@ function t17Mark(tn) {
     chrome.storage.local.set({ [T17_SEEN_KEY]: t17seen }).catch(() => {});
   }, 3000);
 }
-// USPS numbers (also DHL eCommerce / others with a 420+ZIP prefix, delivered by USPS): 17track only shows "Access Restricted" for them
+// USPS numbers (also DHL eCommerce / others with a 420+ZIP prefix, delivered by USPS): AfterShip only shows "Access Restricted" for them
 const usps17 = (tn) => { const t = String(tn || "").toUpperCase().replace(/\s+/g, ""); return /^(420\d{5}(\d{4})?)?9[1-5]\d{18,26}$/.test(t) || /^420\d{20,}$/.test(t); };
 function q17Add(x) {
   if (!S.q17) { S.q17 = []; S.q17pos = 0; }
-  if ((x.t17tries || 0) >= T17_MAX || usps17(x.tn) || t17Seen(x.tn)) {      // tried enough, a USPS number, or 17track said Not found a short while ago: it keeps "Not found" (a row with a real status keeps it)
+  if (BOT === "u" || (x.t17tries || 0) >= T17_MAX || usps17(x.tn) || t17Seen(x.tn)) {   // (USPS bot: never AfterShip)      // tried enough, a USPS number, or AfterShip said Not found a short while ago: it keeps "Not found" (a row with a real status keeps it)
     const w = { row: x.row, tn: x.tn, status: "Not found", t123: "Not found", st: "Not found", del: false, checked: nowStr(), date: nowStr() };
     addTotal("Not found"); S.buffer.push(...guard([w])); return;
   }
@@ -921,13 +923,14 @@ const track123Left = () => Math.max(0, S.queue.length - S.pos) + S.left.filter((
 async function ensure17Tab() {
   if (opening17 || !S.running || Object.values(S.wsite || {}).includes("t17")) return;
   const pend = Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
-  if (pend < T17_BATCH && (track123Left() > 0 || nsKeep())) return;   // a full page of 40 first (Normal run: the rest at its very end)
+  if (!pend || track123Left() > 0) return;                // AfterShip starts when Track123 has finished the round
+  if (nsKeep() && +S.nsPartNext > 0) return;                // 24/7 parts: the Not found numbers wait for the end of the round
   opening17 = true;
   try {
     const id = await newTab(T17_HOME), w = Math.max(0, ...Object.values(S.workers || {})) + 1;
     S.workers[id] = w; S.wsite[w] = "t17"; S.wstate[w] = { state: "starting", rows: "", n: 0, at: Date.now(), site: "t17" };
     chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});
-    log("Opened a 17track tab for the numbers Track123 couldn't find twice.");
+    log("Opened an AfterShip tab for the Not found numbers (20 at a time).");
     lightAll(); save(true); kick(id);
   } catch {} finally { opening17 = false; }
 }
@@ -939,7 +942,7 @@ function nextBatch17() {
     seen.add(k); items.push(it); S.q17pos++;
   }
   if (!items.length) return null;
-  return { items, tns: [...seen], url: T17_URL + [...seen].map(encodeURIComponent).join(","), code: "", site: "t17" };
+  return { items, tns: [...seen], url: T17_URL + [...seen].map(encodeURIComponent).join("%2C"), code: "", site: "t17" };
 }
 // usps.com switch (panel, also during a run): Off = the USPS rows still waiting go to Track123, the usps.com tabs close; On = usps.com starts again
 async function setUsps(on) {
@@ -1002,7 +1005,7 @@ async function closeOrphans() {
 
 // ---------------- light pages: the Track123 tabs load without pictures / videos / fonts ----------------
 // (only the bot's own Track123 tabs; security-check pictures and usps.com are never touched)
-const LIGHT_RULE = 9101;
+const LIGHT_RULE = BOT === "u" ? 9102 : 9101;      // each bot has its own "light pages" rule
 // light pages: no images / video / fonts in the bot's Track123 AND usps.com tabs (text is all the bot reads) - much faster to load
 const lightAll = () => { if (!S || S.light === false) return; return lightPages(Object.keys(S.workers || {}).map(Number)); };
 async function lightPages(tabIds) {
@@ -1040,7 +1043,7 @@ async function newTab(url) {
   return nid;
 }
 // every tab the bot opens is remembered (even when it opens in YOUR window); a tab that does no work any more is closed by tabJanitor
-const BT_KEY = "sctrk_bottabs";
+const BT_KEY = ("sctrk_bottabs" + SFX);
 let botTabs = {};
 chrome.storage.local.get(BT_KEY).then((r) => { botTabs = Object.assign(r[BT_KEY] || {}, botTabs); }).catch(() => {});
 function botTabNote(id) { if (!id) return; botTabs[id] = Date.now(); chrome.storage.local.set({ [BT_KEY]: botTabs }).catch(() => {}); }
@@ -1108,6 +1111,10 @@ async function openWorkers(n, selfTab) {
 // ---------------- start / stop / resume ----------------
 async function startRun(m, sender) {
   await ready;
+  // two separate bots: "m" = Track123 + AfterShip (USPS rows are left to the USPS bot), "u" = USPS bot (usps.com only, 35 per page)
+  m = Object.assign({}, m);
+  if (BOT === "u") { if (m.nonstop) { m.uspsOnly = true; m.uspsOff = false; } else { m.sites = "usps"; m.uspsSite = true; m.uspsMode = "site"; } m.carrierFirst = false; m.useCarrier = true; }
+  else { if (m.nonstop) { m.uspsOff = true; m.uspsOnly = false; } else { m.sites = "track"; m.uspsSite = false; m.uspsMode = "t123"; } }
   if (S.running && !m.rerange) return { ok: false, error: "Already running" };
   const rr = !!m.rerange && S.running;          // new range while the run goes on: the tabs keep working
   if (m.rerange && !rr) return { ok: false, error: "Not running" };
@@ -1129,7 +1136,8 @@ async function startRun(m, sender) {
     S.running = true; S.startedAt = Date.now(); S.note = "";
     S.timed = !!m.timed; S.timedStart = Date.now(); S.timedMaxMs = Math.max(0, +m.timedMaxH || 0) * 3600000;
     S.nonstop = !!m.nonstop; S.nsBreak = Math.max(0, +m.nsBreak || 0); S.uspsOff = !!m.uspsOff; S.q17 = []; S.q17pos = 0; S.nsRoundNo = 1; S.nsBetween = false; S.nsChecked = Date.now();
-    if (S.nonstop) chrome.storage.local.set({ [NS_KEY]: Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }) }).catch(() => {});
+    if (S.nonstop) { chrome.storage.local.set({ [NS_KEY]: Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }) }).catch(() => {}); arSet({ want: true, since: 0 }); } else arSet({ want: false });
+    S.lastProgress = Date.now();
     S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
     save(true);
     log(`▶ ${m.onlyBNF ? "Blank + Not found run · " : m.onlyNF ? "Not found run · " : m.onlyBlank ? "Blank run · " : ""}${S.tabs} tab${S.tabs > 1 ? "s" : ""} · ${S.sheetName || "sheet"} · ${S.rangeText} - reading the rows…`);
@@ -1163,6 +1171,11 @@ async function startRun(m, sender) {
         r.items = (r.items || []).filter((x) => /^(not found)?$/i.test(String(x.status).trim()));
         log(`Blank + Not found: ${r.items.length} of ${n0} rows have an empty Status or “Not found”.`);
       } else { S.running = false; S.note = "Update the sheet script for the Blank + Not found run"; log("“Blank + Not found” needs the sheet script v14 or newer - paste Tracking_Sheet_Script.gs.txt into Apps Script and deploy a new version, then try again.", "bad"); save(true); return { ok: false, error: S.note }; }
+    }
+    if (Array.isArray(m.stSet) && m.stSet.length) {      // Status-wise run with "Blank" + other statuses: picked out here
+      const want = new Set(m.stSet.map((x) => String(x).toLowerCase().trim())), n0 = (r.items || []).length;
+      r.items = (r.items || []).filter((x) => want.has(String(x.status == null ? "" : x.status).toLowerCase().trim()));
+      if (!rr || nr) log(`Status-wise run: ${r.items.length} of ${n0} rows have the chosen statuses.`);
     }
     if (m.onlyBlank && !r.blankApplied) {        // older sheet script: it doesn't know "only blank"
       S.running = false; S.note = "Update the sheet script for the Blank run";
@@ -1228,7 +1241,7 @@ async function startRun(m, sender) {
         : `Sites: only Track123 rows - ${n0 - list.length} USPS rows left for the other run.`);
     }
     // 24/7 rules (same as the normal Track123 / USPS runs): USPS rows never go to Track123 - usps.com does them (or, with usps.com
-    // Off, they are left for the USPS run). Rows that already say "Not found" go straight to 17track at the END of the round
+    // Off, they are left for the USPS run). Rows that already say "Not found" go straight to AfterShip at the END of the round
     // (never Track123), and only in round 1 - later rounds leave them alone.
     const NS = !!(m.nonstop || S.nonstop), nfHold = [];
     if (NS && m.sites !== "usps") {
@@ -1238,21 +1251,21 @@ async function startRun(m, sender) {
       for (let i = list.length - 1; i >= 0; i--) {
         const x = list[i], isU = usRow(x) || !notUsps(x.car || "", x.tn);
         if (isU) { if (uOff) { list.splice(i, 1); nU++; } else x.nsU = 1; continue; }
-        if (m.uspsOnly) { list.splice(i, 1); nOther++; continue; }      // USPS only run: every other carrier is left alone (no Track123, no 17track)
+        if (m.uspsOnly) { list.splice(i, 1); nOther++; continue; }      // USPS only run: every other carrier is left alone (no Track123, no AfterShip)
         if (stOf[x.row] === "not found") {
-          if (later && !app && !(m.only || []).includes("not found")) { list.splice(i, 1); nSkip++; continue; }   // (a “Not found” status run keeps them every round)
-          if (t17Seen(x.tn)) { list.splice(i, 1); nSeen++; continue; }          // fully checked (Track123 + 17track) in the last few days
+          if (later && !app && !(m.only || []).includes("not found") && !(m.stSet || []).includes("not found") && !m.onlyBNF) { list.splice(i, 1); nSkip++; continue; }   // (a “Not found” status run keeps them every round)
+          if (t17Seen(x.tn)) { list.splice(i, 1); nSeen++; continue; }          // fully checked (Track123 + AfterShip) in the last few days
           const cc = first ? x.code : x.cc;
-          if (cc && cc !== "usps" && !m.uspsOnly) { x.code = cc; x.cc = cc; x.ccTried = true; x.autoTried = true; nNFc++; continue; }   // Track123 with the sheet's carrier; still Not found -> 17track
+          if (cc && cc !== "usps" && !m.uspsOnly) { x.code = cc; x.cc = cc; x.ccTried = true; x.autoTried = true; nNFc++; continue; }   // Track123 with the sheet's carrier; still Not found -> AfterShip
           list.splice(i, 1); nfHold.push(x); nNF++;
         }
       }
       if (nOther && !app) log(`USPS only run: ${nOther} row${nOther > 1 ? "s" : ""} of other carriers are left as they are (Track123 is not used).`);
       if (nU) log(`usps.com is Off: ${nU} USPS row${nU > 1 ? "s" : ""} left as they are for the USPS run (not tracked on Track123).`);
-      if (nNFc) log(`${nNFc} row${nNFc > 1 ? "s" : ""} already say “Not found” - checked on Track123 again WITH their carrier; still Not found → 17track.`);
-      if (nNF) log(`${nNF} row${nNF > 1 ? "s" : ""} already say “Not found” - they go to 17track at the end of this round (not Track123).`);
-      if (nSeen) log(`${nSeen} “Not found” row${nSeen > 1 ? "s were" : " was"} already checked on 17track in the last ${T17_RECHECK_DAYS} days - not searched again.`);
-      if (nSkip) log(`${nSkip} “Not found” row${nSkip > 1 ? "s" : ""} skipped this round (17track already checked them in round 1).`);
+      if (nNFc) log(`${nNFc} row${nNFc > 1 ? "s" : ""} already say “Not found” - checked on Track123 again WITH their carrier; still Not found → AfterShip.`);
+      if (nNF) log(`${nNF} row${nNF > 1 ? "s" : ""} already say “Not found” - they go to AfterShip at the end of this round (not Track123).`);
+      if (nSeen) log(`${nSeen} “Not found” row${nSeen > 1 ? "s were" : " was"} already checked on AfterShip in the last ${T17_RECHECK_DAYS} days - not searched again.`);
+      if (nSkip) log(`${nSkip} “Not found” row${nSkip > 1 ? "s" : ""} skipped this round (AfterShip already checked them in round 1).`);
     }
     let rrDone = 0;
     const oldQ = app ? S.queue.slice(S.pos) : null, oldU = app ? (S.uq || []).slice(S.upos || 0) : null, oldTotal = S.total || 0;
@@ -1372,10 +1385,13 @@ function stopRun(why) {
 
 // ■ Stop: write what the tabs already have, end the run, then close every bot tab (also used when usps.com says Access Denied)
 async function fullStop(why) {
-  if (S.stopping) return { ok: true };
+  if (S.stopping && Date.now() - (S.stopAt || 0) < 60000) return { ok: true };   // a stop is already going (an old, stuck one is replaced)
+  try { return await fullStop0(why); } finally { S.stopping = false; save(true); }
+}
+async function fullStop0(why) {
   const was = S.running;
   if (was) {
-    S.stopping = true; S.paused = true; S.pausedBy = "stop";        // no new batches from here on
+    S.stopping = true; S.stopAt = Date.now(); S.paused = true; S.pausedBy = "stop";        // no new batches from here on
     const busy = Object.keys(S.inflight || {});
     if (busy.length) {
       log(`■ Stopping - collecting the statuses the ${busy.length} tab${busy.length > 1 ? "s" : ""} already have, writing them, then closing the tabs…`, "warn");
@@ -1393,9 +1409,9 @@ async function fullStop(why) {
     stopRun(why);
     // ■ Stop = a clean end: nothing is kept to "continue", the button is ▶ Start again (it re-reads the sheet, so rows already written are skipped)
     S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.left = []; S.q17 = []; S.q17pos = 0; S.total = S.totals ? S.totals.checked : 0; save(true);
-    const t1 = Date.now();                // wait until everything received is in the sheet (up to 2 min)
+    const t1 = Date.now();                // wait until everything received is in the sheet (up to 30 s - then it carries on in the background)
     if (S.buffer.length && !S.writing) flush();
-    while ((S.buffer.length || S.writing) && Date.now() - t1 < 120000) await new Promise((r) => setTimeout(r, 500));
+    while ((S.buffer.length || S.writing) && Date.now() - t1 < 30000) await new Promise((r) => setTimeout(r, 500));
     log(S.buffer.length ? `${S.buffer.length} status(es) still waiting to be written - the bot keeps trying in the background.` : "All statuses received so far are written to the sheet ✓", S.buffer.length ? "warn" : "ok");
     if (S.buffer.length) flush();
   }
@@ -1410,7 +1426,7 @@ async function fullStop(why) {
 
 // ---------------- messages ----------------
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (!msg) return;
+  if (!msg || (msg.bot || "m") !== BOT) return;      // two bots in one: each answers only its own messages
   const tabId = sender.tab ? sender.tab.id : null;
   const go = (fn) => { ready.then(fn).then(reply, (e) => reply({ ok: false, error: e.message })); return true; };
   touch(tabId);
@@ -1466,7 +1482,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       return startRun(Object.assign({}, msg.m || {}, { rerange: true }), sender);
     });   // new / removed range during a run
-    case "stopRun": return go(() => fullStop(msg.why));
+    case "stopRun": return go(async () => { await arSet({ want: false }); return fullStop(msg.why); });   // ■ Stop by you: no auto-restart
     case "setBreak": return go(() => {      // 24/7 break between rounds, also during a run
       S.nsBreak = Math.max(0, +msg.min || 0);
       if (S.nsBetween) S.nsNextAt = (S.nsBetweenAt || Date.now()) + S.nsBreak * 60000;
@@ -1474,7 +1490,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     case "setUsps": return go(async () => { await setUsps(!!msg.on); return { ok: true }; });
     case "clearLog": return go(async () => { logChain = logChain.then(() => chrome.storage.local.set({ [LOG_KEY]: [] })).catch(() => {}); await logChain; return { ok: true }; });
-    case "resetRun": return go(() => { if (!S.running) { const keep = { req: S.req }; S = Object.assign(fresh(), keep); save(true); } return { ok: true }; });
+    case "resetRun": return go(() => { if (!S.running) { arSet({ want: false }); const keep = { req: S.req }; S = Object.assign(fresh(), keep); save(true); } return { ok: true }; });
     case "resume": return go(() => {
       if (S.running && S.paused) { S.resumedAt = Date.now(); if (S.pausedBy === "user") log("▶ Resumed."); S.paused = false; S.pausedBy = ""; save(true); kickAll(); }
       return { ok: true };
@@ -1535,20 +1551,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (S.paused) return { wait: true };
       const t = Date.now(), site = (S.wsite || {})[w] || "track";
       if (site !== "t17" && S.q17 && S.q17pos < S.q17.length) ensure17Tab();      // opens only once Track123 has nothing left
-      if (site === "t17") {        // 17track: one tab, its own queue - it starts when Track123 is done with this round
+      if (site === "t17") {        // AfterShip: one tab, its own queue - it starts when Track123 is done with this round
         if (S.rest && S.rest[w] > t) return { wait: true, why: "rest", until: S.rest[w] };
         const tLeft = Math.max(0, S.queue.length - S.pos) + S.left.filter((x) => x.site !== "usps" && canRetry(x)).length
           + Object.keys(S.inflight).filter((k) => ((S.wsite || {})[k] || "track") === "track").length;
         const pend = Math.max(0, (S.q17 || []).length - (S.q17pos || 0));
-        const close17 = () => {      // nothing (or less than a page) to do: the 17track tab closes - it opens again when 40 are waiting
+        const close17 = () => {      // nothing (or less than a page) to do: the AfterShip tab closes - it opens again when 40 are waiting
           delete S.workers[tabId]; delete S.wstate[w]; delete S.wsite[w]; save(true);
           setTimeout(() => chrome.tabs.remove(tabId).catch(() => {}), 500);
           checkFinish(); return { stop: true };
         };
-        if (pend < T17_BATCH) {
-          if (tLeft > 0) return { wait: true, why: "t17wait" };   // Track123 may still add more
-          if (nsKeep() || !pend) return close17();                  // 24/7: the rest waits for the next round / part
-        }
+        if (tLeft > 0) return { wait: true, why: "t17wait" };      // AfterShip works when Track123 has finished the round
+        if (!pend || (nsKeep() && +S.nsPartNext > 0)) return close17();   // nothing left (24/7 parts: they wait for the end of the round)
         const b17 = nextBatch17();
         if (!b17) return close17();
         S.inflight[w] = Object.assign(b17, { at: Date.now(), seen: Date.now(), reloads: 0 });
@@ -1601,12 +1615,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const direct = [];
       const wsite = (S.wsite || {})[w] || "track";
       (msg.unresolved || []).forEach((x) => {
-        if (x.site === "t17") { q17Add(x); return; }      // Track123 said Not found twice (or 17track didn't answer yet)
+        if (x.site === "t17") { q17Add(x); return; }      // Track123 said Not found twice (or AfterShip didn't answer yet)
         // a usps.com "Awaiting Item" row with no Track123 tab in this run (USPS-only test mode): write the usps.com status as it is
         if (x.xcheck && !hasTrack) { direct.push(x.xcheck); addTotal(x.xcheck.st); return; }
         S.left = S.left.filter((y) => y.row !== x.row); x.leftAt = Date.now(); S.left.push(x);
       });
-      if (wsite === "t17") (msg.writes || []).forEach((w) => { if (/^not found$/i.test(String(w.st || w.status || ""))) t17Mark(w.tn); });   // 17track said Not found: remember it
+      if (wsite === "t17") { S.rest = S.rest || {}; S.rest[w] = Date.now() + rand(8000, 15000); }   // AfterShip: a short pause between pages
+      S.lastProgress = Date.now();
+      if (wsite === "t17") (msg.writes || []).forEach((w) => { if (/^not found$/i.test(String(w.st || w.status || ""))) t17Mark(w.tn); });   // AfterShip said Not found: remember it
       const ws = guard((msg.writes || []).concat(direct));
       ws.forEach(checkProblem);
       S.buffer.push(...ws);
@@ -1704,7 +1720,7 @@ chrome.runtime.onInstalled.addListener(sidePanelOn);
 chrome.runtime.onStartup.addListener(sidePanelOn);
 
 // ---------------- scheduled runs: a daily run at a set time, with the settings of the last ▶ Start ----------------
-const SCHED_KEY = "sctrk_sched", LAST_START = "sctrk_lastStart";
+const SCHED_KEY = ("sctrk_sched" + SFX), LAST_START = ("sctrk_lastStart" + SFX);
 function nextFire(sc) {
   if (!sc || !sc.on || !/^\d{1,2}:\d{2}$/.test(sc.time || "")) return 0;
   const [h, mi] = sc.time.split(":").map(Number);
@@ -1718,10 +1734,10 @@ function nextFire(sc) {
 }
 async function planSchedule() {
   const sc = (await chrome.storage.local.get(SCHED_KEY))[SCHED_KEY];
-  try { await chrome.alarms.clear("sctrk_sched"); } catch {}
+  try { await chrome.alarms.clear(("sctrk_sched" + SFX)); } catch {}
   const when = nextFire(sc);
-  if (when) chrome.alarms.create("sctrk_sched", { when });
-  await chrome.storage.local.set({ sctrk_schedNext: when || 0 });
+  if (when) chrome.alarms.create(("sctrk_sched" + SFX), { when });
+  await chrome.storage.local.set({ ["sctrk_schedNext" + SFX]: when || 0 });
   return when;
 }
 function notify(title, message) {
@@ -1740,12 +1756,12 @@ async function runScheduled() {
   }
   planSchedule();
 }
-try { chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_sched") runScheduled(); }); } catch {}
+try { chrome.alarms.onAlarm.addListener((a) => { if (a.name === ("sctrk_sched" + SFX)) runScheduled(); }); } catch {}
 chrome.runtime.onInstalled.addListener(() => { planSchedule(); });
 chrome.runtime.onStartup.addListener(() => { planSchedule(); });
 
 // ---------------- timed mode: runs start at the clock times you set (US morning / night ...), one pass each, then the tabs close ----------------
-const TM_KEY = "sctrk_timer", TM_MSG = "sctrk_timermsg", TM_GRACE = 2 * 3600000;
+const TM_KEY = ("sctrk_timer" + SFX), TM_MSG = ("sctrk_timermsg" + SFX), TM_GRACE = 2 * 3600000;
 function tzSecNow(tz) {
   try {
     const o = { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
@@ -1764,10 +1780,10 @@ function timerNextAt(tm) {
 }
 async function planTimer() {
   const tm = (await chrome.storage.local.get(TM_KEY))[TM_KEY];
-  try { await chrome.alarms.clear("sctrk_timer"); } catch {}
+  try { await chrome.alarms.clear(("sctrk_timer" + SFX)); } catch {}
   const when = timerNextAt(tm);
-  if (when) { try { chrome.alarms.create("sctrk_timer", { when }); } catch {} }
-  await chrome.storage.local.set({ sctrk_timerNext: when || 0 });
+  if (when) { try { chrome.alarms.create(("sctrk_timer" + SFX), { when }); } catch {} }
+  await chrome.storage.local.set({ ["sctrk_timerNext" + SFX]: when || 0 });
   return when;
 }
 let tmBusy = false;
@@ -1778,10 +1794,10 @@ async function timerCheck() {
     await ready;
     if (S.running && S.timed && S.timedMaxMs > 0 && !S.stopping && Date.now() - (S.timedStart || 0) > S.timedMaxMs) {
       log(`⏱ The time limit of ${Math.round(S.timedMaxMs / 360000) / 10} h for this timed run is reached - stopping it.`, "warn");
-      await fullStop("Timed run stopped - time limit reached");
+      await arSet({ want: false }); await fullStop("Timed run stopped - time limit reached");
     }
-    const o = await chrome.storage.local.get([TM_KEY, "sctrk_timerNext", TM_MSG]);
-    const tm = o[TM_KEY], next = o.sctrk_timerNext || 0;
+    const o = await chrome.storage.local.get([TM_KEY, ("sctrk_timerNext" + SFX), TM_MSG]);
+    const tm = o[TM_KEY], next = o["sctrk_timerNext" + SFX] || 0;
     if (!tm || !tm.on) return;
     if (!next) { await planTimer(); return; }
     if (Date.now() < next) return;
@@ -1795,6 +1811,45 @@ async function timerCheck() {
     else { notify("Timed run couldn't start", (r && r.error) || ""); log("⏱ Timer: couldn't start - " + ((r && r.error) || "?"), "bad"); }
   } finally { tmBusy = false; }
 }
-try { chrome.alarms.onAlarm.addListener((a) => { if (a.name === "sctrk_timer") timerCheck().catch(() => {}); }); } catch {}
+try { chrome.alarms.onAlarm.addListener((a) => { if (a.name === ("sctrk_timer" + SFX)) timerCheck().catch(() => {}); }); } catch {}
 chrome.runtime.onInstalled.addListener(() => { planTimer().catch(() => {}); });
 chrome.runtime.onStartup.addListener(() => { planTimer().catch(() => {}); });
+
+// ---------------- auto-restart: a 24/7 / timed run that stopped by itself (crash, Chrome restart, all tabs closed, stuck) starts again after 20 min ----------------
+const AR_KEY = ("sctrk_autorestart" + SFX), AR_WAIT = 20 * 60000, AR_STALL = 20 * 60000;
+async function arGet() { try { return (await chrome.storage.local.get(AR_KEY))[AR_KEY] || {}; } catch { return {}; } }
+async function arSet(o) { try { const v = Object.assign(await arGet(), o); await chrome.storage.local.set({ [AR_KEY]: v }); return v; } catch { return {}; } }
+let arBusy = false;
+async function autoRestart() {
+  if (arBusy) return;
+  arBusy = true;
+  try {
+    await ready;
+    const ar = await arGet();
+    if (!ar.want) return;
+    const now = Date.now();
+    if (S.running) {
+      // running but nothing has come back for 20 min (and it isn't on a break / waiting for usps.com): stop it and start again
+      if (S.nonstop && !S.paused && !S.stopping && !S.nsBetween && !S.nsBusy && !(S.ucool > now) && !(S.retryAt > now)
+          && now - Math.max(S.lastProgress || 0, S.startedAt || 0, S.resumedAt || 0) > AR_STALL) {
+        log("⚠ Nothing came back for 20 minutes - the run looks stuck. Stopping it and starting again in a minute (by itself).", "warn");
+        await fullStop("Stuck - restarting by itself");
+        await arSet({ want: true, since: now - AR_WAIT + 60000 });
+      } else if (ar.since) await arSet({ since: 0 });
+      return;
+    }
+    if (S.stopping) return;
+    if (!ar.since) { await arSet({ since: now }); log("⚠ The 24/7 run stopped by itself - it starts again in 20 minutes (no need to do anything). ■ Stop cancels this.", "warn"); return; }
+    if (now - ar.since < AR_WAIT) return;
+    const m = await nsMsg();
+    if (!m) { await arSet({ want: false }); return; }
+    await arSet({ since: 0 });
+    const r = await startRun(Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }), {});
+    if (r && r.ok) { log("🔁 Restarted the 24/7 run by itself (it had stopped 20 min ago).", "ok"); notify("ShipCube Tracking Bot", "The 24/7 run had stopped - it was restarted by itself."); }
+    else { log("Auto-restart couldn't start: " + ((r && r.error) || "?") + " - trying again in 20 min.", "bad"); await arSet({ since: Date.now() }); }
+  } finally { arBusy = false; }
+}
+
+}
+makeBot("m");
+makeBot("u");

@@ -1,0 +1,29 @@
+SHIPCUBE TRACKING BOT  v3.7.0  -  START HERE
+=============================================
+
+INSTALL ON A NEW PC
+  1. Unzip this folder somewhere it will stay (e.g. Documents\ShipCube Tracking Bot).
+  2. Open Chrome -> type  chrome://extensions  -> switch on "Developer mode" (top right).
+  3. Click "Load unpacked" -> choose the unzipped "ShipCube Tracking Bot" folder.
+  4. Pin the bot icon. Clicking it opens the bot in Chrome's side panel.
+  5. First time: Settings > Google Sheet - paste the sheet's Apps Script /exec link
+     (see GOOGLE SHEET SETUP.txt). The sheet script is Tracking_Sheet_Script.gs.txt (v24).
+  To update later: replace the files in the folder, then press the reload arrow on the bot in chrome://extensions.
+
+TWO BOTS IN ONE (pages at the top of the panel)
+  * "Track123 + AfterShip"  - every carrier except USPS. Track123 first; a number that is still
+    "Not found" (auto-detect, then once with its carrier) goes to AfterShip at the end of the round,
+    20 numbers per page. USPS rows are left alone - the USPS bot does them.
+  * "USPS (usps.com)"       - only the USPS rows (found by the Carrier column / USPS number), checked on
+    usps.com 35 numbers per page. "Not found" stays Not found (never sent to AfterShip).
+    If usps.com says "Access Denied", usps.com rests 45 minutes and tries again by itself, as often as needed.
+  Each page has its own Start / Stop, 24/7, Timed runs, log and tabs. To run both: open one page,
+  choose 24/7, Start - switch to the other page, 24/7, Start. They work at the same time and never
+  touch each other's tabs. A green "● 24/7" on a page button means that bot is running.
+  The USPS page copies the main page's settings the first time you open it (sheet, columns).
+
+24/7 SAFETY
+  * If a 24/7 run stops by itself (crash, Chrome restart, stuck for 20 min) it starts again after 20 min.
+    Pressing Stop yourself cancels that.
+  * AfterShip may show "Verify you are human" - tick it in the AfterShip tab; the bot waits (Track123 carries on).
+  * Keep Chrome open and the PC awake (no sleep) for 24/7 and Timed runs.

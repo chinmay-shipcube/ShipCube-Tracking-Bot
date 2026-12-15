@@ -6,7 +6,8 @@
 (() => {
   if (window.top !== window || document.getElementById("sctrk-bot")) return;
   // "side" = Chrome's side panel (click the bot icon) · "track" = a Track123 tab (works in the background, shows a small badge)
-  const SITE = window.SCTRK_SIDE ? "side" : /track123\.com$/i.test(location.hostname) ? "track" : /(^|\.)usps\.com$/i.test(location.hostname) ? "usps" : /(^|\.)17track\.net$/i.test(location.hostname) ? "t17" : "sheet";
+  const SITE = window.SCTRK_SIDE ? "side" : /track123\.com$/i.test(location.hostname) ? "track" : /(^|\.)usps\.com$/i.test(location.hostname) ? "usps" : /(^|\.)17track\.net$/i.test(location.hostname) || /(^|\.)aftership\.com$/i.test(location.hostname) ? "t17" : "sheet";
+  const ASHIP = /(^|\.)aftership\.com$/i.test(location.hostname);     // the Not found site is AfterShip now (internally still "t17")
   const WORKS = SITE === "track" || SITE === "usps" || SITE === "t17";
   if (SITE === "t17") { try { localStorage.setItem("tourDone", '"true"'); } catch {} }     // 17track's welcome tour would hide the results    // a tab that tracks numbers (Track123 or usps.com)
   // side panel: the tab open next to it (so "This sheet" works when a Google Sheet is open)
@@ -18,7 +19,10 @@
   };
   const onSheet = () => SITE === "sheet" || (SITE === "side" && /^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(sideTab.url || ""));
   const VERSION = chrome.runtime.getManifest().version;
-  const CFG_KEY = "sctrk_cfg", UI_KEY = "sctrk_ui", LOG_KEY = "sctrk_log", JOB_KEY = "sctrk_job";
+  // two bots in one: "m" = Track123 + AfterShip, "u" = USPS bot (usps.com). usps.com tabs belong to the USPS bot; the side panel shows the page you picked.
+  const BOTID = SITE === "usps" ? "u" : SITE === "side" ? (() => { try { return localStorage.getItem("sctrk_page") === "u" ? "u" : "m"; } catch { return "m"; } })() : "m";
+  const SFX = BOTID === "u" ? "_u" : "";
+  const CFG_KEY = "sctrk_cfg" + SFX, UI_KEY = "sctrk_ui", LOG_KEY = "sctrk_log" + SFX, JOB_KEY = "sctrk_job" + SFX;
   const VALID_TN = /^[A-Za-z0-9-]{5,50}$/;
   // a status is only used if it is a real status word - never "Day(s)", a number, "Tracking..." or an empty label
   const okStatus = (st) => {
@@ -71,7 +75,7 @@
   };
   let cfg = Object.assign({}, DEFAULTS), job = {}, myTab = null, WORKER = null, tmState = { tm: null, next: 0 };
   const saveCfg = () => { cfg.savedAt = Date.now(); cfg.cfgV = 4; return store.set(CFG_KEY, cfg); };
-  const bg = (msg) => new Promise((res) => { try { chrome.runtime.sendMessage(msg, (r) => { void chrome.runtime.lastError; res(r || {}); }); } catch { res({}); } });
+  const bg = (msg) => new Promise((res) => { try { chrome.runtime.sendMessage(Object.assign({ bot: BOTID }, msg), (r) => { void chrome.runtime.lastError; res(r || {}); }); } catch { res({}); } });
 
   // ---------------- sheet (Apps Script web app) ----------------
   function sheet(action, extra, tgt) {
@@ -287,7 +291,7 @@
     logEl.innerHTML = logLines.map((l) => `<div class="${l.c || ""}">${esc(l.t)}  ${esc(l.m).replace(/\b(rows?) (\d+(?:[–-]\d+)?)/gi, (_m, a, b) => `${a} <a data-goto="${parseInt(b, 10)}" title="Show this row in the sheet">${b}</a>`)}</div>`).join("");
     logEl.scrollTop = logEl.scrollHeight;
   }
-  function log(m, c) { return bg({ type: "log", m: (WORKS && WORKER ? `[${SITE === "usps" ? "USPS tab" : SITE === "t17" ? "17track tab" : "Tab"} ${WORKER}] ` : "") + m, c }); }
+  function log(m, c) { return bg({ type: "log", m: (WORKS && WORKER ? `[${SITE === "usps" ? "USPS tab" : SITE === "t17" ? "AfterShip tab" : "Tab"} ${WORKER}] ` : "") + m, c }); }
 
   // ---------------- panel ----------------
   let panel, logEl;
@@ -462,6 +466,15 @@
         #sctrk-bot .seg button[data-usps="on"].on{background:var(--teal);color:#fff}
         #sctrk-bot .seg button[data-usps="off"].on{background:#DC2626;color:#fff}
         #sctrk-bot .seg button[data-usps="only"].on{background:#7C3AED;color:#fff}
+        #sctrk-bot .pages{display:flex;gap:4px;padding:6px 10px 0;background:var(--navy2)}
+        #sctrk-bot .pages button{flex:1;font-size:12px;font-weight:600;padding:6px 4px;border-radius:8px 8px 0 0;border:1px solid rgba(255,255,255,.3);border-bottom:0;background:rgba(255,255,255,.12) !important;color:#fff !important;cursor:pointer}
+        #sctrk-bot .pages button.on{background:#fff !important;color:#0B1F3A !important}
+        #sctrk-bot .pages button.on{background:#fff;color:#0B1F3A}
+        #sctrk-bot .pages i{font-style:normal;color:#22C55E}
+        #sctrk-bot .seg button[data-usps]{white-space:nowrap;padding-left:4px;padding-right:4px}
+        #sctrk-bot .msel summary{cursor:pointer;list-style:none;padding:4px 6px;border:1px solid var(--line);border-radius:6px;user-select:none}
+        #sctrk-bot .msel summary::-webkit-details-marker{display:none}
+        #sctrk-bot .msel .mselbox{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:4px;padding:6px 8px;border:1px solid var(--line);border-radius:6px}
         #sctrk-bot.dark .seg button[data-mode].on{background:var(--blue);color:#fff}
         #sctrk-bot.dark .seg button[data-what].on{background:var(--blue);color:#fff}
         #sctrk-bot.dark .seg button[data-site].on{background:var(--teal);color:#fff}
@@ -493,8 +506,9 @@
         #sctrk-bot.dark .sec-t,#sctrk-bot.dark .opt>summary{color:#DCE6FA}
         #sctrk-bot.dark .sec{background:#111E36}
       </style>
-      <div class="hd"><img alt="" src="${chrome.runtime.getURL("icon48.png")}"><div class="ttl">ShipCube Tracking Bot<small>v${VERSION} · ${SITE === "side" ? "Track123 → Google Sheet" : SITE === "sheet" ? "Sheet → Track123" : WORKER ? "Track123 tab " + WORKER : "Track123 → Sheet"}</small></div>
+      <div class="hd"><img alt="" src="${chrome.runtime.getURL("icon48.png")}"><div class="ttl">ShipCube Tracking Bot<small>v${VERSION} · ${BOTID === "u" ? "USPS bot · usps.com → Google Sheet" : SITE === "side" ? "Track123 + AfterShip → Google Sheet" : SITE === "sheet" ? "Sheet → Track123" : WORKER ? "Track123 tab " + WORKER : "Track123 → Sheet"}</small></div>
         <span class="gear" data-a="settings" title="Settings">⚙ Settings</span><span class="thm" data-a="theme" title="Theme">◐</span><span class="x" data-a="min" title="minimize">▁</span></div>
+      ${SITE === "side" ? `<div class="pages"><button data-page="m" class="${BOTID === "m" ? "on" : ""}">Track123 + AfterShip <i data-a="pgm"></i></button><button data-page="u" class="${BOTID === "u" ? "on" : ""}">USPS (usps.com) <i data-a="pgu"></i></button></div>` : ""}
       <div class="steps"><span class="pill idle" data-a="pill">Ready</span><span class="st" data-step="pick">1 · Read sheet</span><span class="st" data-step="track">2 · Tabs tracking</span><span class="st" data-step="write">3 · Writing to sheet</span><span class="st" data-step="done">4 · Done</span></div>
       <div class="bd">
         <div class="sec"><div class="row" style="gap:10px"><span class="lbl" style="margin:0">Mode</span>
@@ -518,8 +532,8 @@
               <input type="time" data-tm="0" style="width:96px"><input type="time" data-tm="1" style="width:96px"><input type="time" data-tm="2" style="width:96px"></div>
             <div class="row" style="margin-top:6px;gap:8px"><button class="p" data-a="tmon">⏱ Turn timer on</button><button data-a="tmoff">Turn timer off</button></div>
             <div class="muted" data-a="tmout" style="font-size:11.5px;margin-top:4px"></div></div>
-          <div class="row" data-a="usrow" style="display:none;margin-top:8px;gap:10px"><span class="lbl" style="margin:0">usps.com</span>
-            <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1">On</button><button data-usps="off" style="flex:1">Off</button><button data-usps="only" style="flex:1" title="USPS only: just the USPS rows on usps.com - no Track123, no 17track, other carriers are left as they are. Choose it while the bot is stopped.">USPS only</button></div></div>
+          <div class="row" data-a="usrow" style="display:none;margin-top:8px;gap:10px"><span class="lbl" style="margin:0">Sites</span>
+            <div class="seg" style="flex:1" title="Off = USPS rows are tracked on Track123 only (no usps.com tabs). You can switch it during a run: Off sends the USPS rows still waiting to Track123 and closes the usps.com tabs; On starts usps.com again."><button data-usps="on" style="flex:1" title="Both: Track123 and usps.com work together (USPS rows on usps.com, the rest on Track123)">Both</button><button data-usps="off" style="flex:1" title="Track123 only: no usps.com tabs - USPS rows are left for a USPS run">Track123 only</button><button data-usps="only" style="flex:1" title="USPS only: just the USPS rows on usps.com - no Track123, no 17track, other carriers are left as they are. Choose it while the bot is stopped.">USPS only</button></div></div>
           <div class="muted" data-a="nshint" style="display:none;font-size:11.5px;margin-top:6px">🔁 Round after round. Every row once per round (Delivered skipped); new rows at the bottom are picked up within 5 min; Track123 and usps.com work at the same time. Use From / To below to limit the rows (empty = whole sheet). Check and Sites aren't used.</div></div>
         <div class="sec"><div class="sec-t">⚡ Speed</div>
         <div class="row" style="justify-content:space-between">
@@ -549,7 +563,7 @@
         <div class="sec opt">
         <label style="margin-top:3px;font-size:12px" title="The bot's Track123 / USPS tabs open in a separate Chrome window, so you can keep working in yours (other sheets, your own Track123 tabs). Minimise it if you like - just don't close it while the bot runs."><input type="checkbox" data-a="ownwin"> Bot tabs in their own window (keep working in yours)</label>
         <label style="margin-top:3px;font-size:12px" title="Off (fast): every number is auto-detected in row order; the ones Track123 can't find are checked again with the carrier from your Carrier column at the end. On: the sheet is done carrier by carrier, each with its carrier chosen (slower)."><input type="checkbox" data-a="cfirst"> Several carriers: choose the carrier first (slower)</label>
-        <label style="margin-top:3px;font-size:12px" title="Status-wise run: track only the rows with this Status (for example only In transit or Info received). All statuses = every row except Delivered. Works in Normal and 24/7. Choose it while the bot is stopped.">Status-wise run: <select data-a="nst" style="font-weight:600"><option value="">All statuses</option><option value="__blank">Blank (no status yet)</option><option value="__bnf">Blank + Not found</option><option value="in transit">In transit</option><option value="info received">Info received</option><option value="out for delivery">Out for delivery</option><option value="exception">Exception</option><option value="failed attempt|failed">Failed attempt</option><option value="available for pickup">Available for pickup</option><option value="expired">Expired</option><option value="not found">Not found</option></select></label>
+        <div style="margin-top:3px;font-size:12px" title="Status-wise run: tick the statuses to track (for example In transit + Info received). Nothing ticked = all statuses (every row except Delivered). Works in Normal and 24/7. Choose it while the bot is stopped."><details data-a="nstd" class="msel"><summary>Status-wise run: <b data-a="nsts">All statuses</b> ▾</summary><div class="mselbox"><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="__blank"> Blank (no status yet)</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="not found"> Not found</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="in transit"> In transit</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="info received"> Info received</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="out for delivery"> Out for delivery</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="exception"> Exception</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="failed attempt|failed"> Failed attempt</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="available for pickup"> Available for pickup</label><label style="font-size:12px;display:flex;align-items:center;gap:5px"><input type="checkbox" data-st="expired"> Expired</label><button data-a="nstclr" style="grid-column:1/-1;justify-self:start">Clear = all statuses</button></div></details></div>
         <label style="margin-top:3px;font-size:12px" data-a="uspsrow" title="USPS rows (Carrier USPS, shippo__usps, usps_modern, endicia). Track123 first: they are tracked on Track123 with the others; only the ones Track123 can't find (no status / Not found) go to usps.com, 35 per page - fewer usps.com pages, so usps.com blocks far less. The number of USPS tabs comes from “usps.com speed” below.">USPS rows: <select data-a="umode" style="padding:1px 4px;font-size:12px"><option value="t123first">Track123 first, rest on usps.com</option><option value="site">usps.com only</option><option value="t123">Track123 only</option></select><select data-a="utabs" style="display:none"><option value="1">1 tab</option><option value="2">2 tabs</option><option value="3">3 tabs</option><option value="4">4 tabs</option><option value="5">5 tabs</option><option value="6">6 tabs</option></select></label>
         <label style="margin-top:3px;font-size:12px" data-a="ubudrow" title="usps.com lookups per day on this PC. When it is reached, usps.com stops for the day and those USPS rows stay empty for an “Only blank” run tomorrow. 0 = no limit.">usps.com limit: <input data-a="ubudget" type="number" min="0" step="500" style="width:70px;padding:1px 4px;font-size:12px"> lookups per day (0 = no limit)</label>
         <label style="margin-top:3px;font-size:12px" data-a="upacerow" title="How long each USPS tab waits between two usps.com pages. Slower = usps.com blocks far less, so long runs finish. If usps.com still shows its blank page, the bot rests 2, 10, 20, then 30 min and carries on by itself.">usps.com speed: <select data-a="upace" style="padding:1px 4px;font-size:12px"><option value="normal">Fast · 4 tabs · 15-45 s between pages (blocks sooner)</option><option value="slow">Balanced · 2 tabs · 1-2 min between pages (recommended)</option><option value="steady">Careful · 1 tab · 2.5-5 min between pages (all-day runs)</option></select></label>
@@ -611,7 +625,7 @@
       cfg.from = cleanRow($('[data-a="from"]').value); cfg.to = cleanRow($('[data-a="to"]').value);
       if (cfg.from && cfg.to) cfg.reverse = +cfg.from > +cfg.to;
       await saveCfg();
-      const ns = !!job.nonstop, last = await store.get(ns ? "sctrk_nsmsg" : "sctrk_lastStart", null);
+      const ns = !!job.nonstop, last = await store.get(ns ? ("sctrk_nsmsg" + SFX) : ("sctrk_lastStart" + SFX), null);
       if (!last || !last.req) { log("Can't change the range of this run - Stop it and press ▶ Start.", "warn"); return; }
       const nr = nsRange();
       const m = Object.assign({}, last, ns ? { type: undefined, from: nr.from, to: nr.to, dir: 1, rangeText: nr.text, now: now(), resume: false, selfTab: null }
@@ -619,7 +633,7 @@
       ["rapply", "rclear"].forEach((a) => { const x = $('[data-a="' + a + '"]'); if (x) x.disabled = true; });
       try {
         const r = await bg({ type: "changeRange", m });
-        if (r && r.ok) { if (!ns) await store.set("sctrk_lastStart", Object.assign({}, m, { type: "startRun", savedAt: Date.now() })); log(`Range changed: ${ns ? nr.text : describeRange()}`, "ok"); }
+        if (r && r.ok) { if (!ns) await store.set(("sctrk_lastStart" + SFX), Object.assign({}, m, { type: "startRun", savedAt: Date.now() })); log(`Range changed: ${ns ? nr.text : describeRange()}`, "ok"); }
         else log("Range not changed: " + ((r && r.error) || "no answer"), "warn");
       } finally { ["rapply", "rclear"].forEach((a) => { const x = $('[data-a="' + a + '"]'); if (x) x.disabled = false; }); }
     };
@@ -666,10 +680,9 @@
     ['[data-a="tmtz"]', '[data-a="tmmax"]', '[data-tm="0"]', '[data-tm="1"]', '[data-tm="2"]'].forEach((q) => { $(q).onchange = tmSave; });
     $('[data-a="tmon"]').onclick = async () => { await tmSave(); if (!cfg.tm.times.some(Boolean)) { log("Set at least one start time first.", "bad"); return; } await start(true); };
     $('[data-a="tmoff"]').onclick = async () => { await bg({ type: "timerOff" }); log("⏱ Timer is off.", "ok"); };
-    panel.querySelectorAll('[data-a="nsst"], [data-a="nst"]').forEach((el) => el.onchange = async (e) => {
-      const v = e.target.value || ""; cfg.nsStatus = v; cfg.onlyBlank = v === "__blank"; cfg.onlyNF = v === "not found"; cfg.onlyBNF = v === "__bnf";
-      await saveCfg(); render();
-    });
+    const stSave = async () => { cfg.stSel = [...panel.querySelectorAll("[data-st]")].filter((x) => x.checked).map((x) => x.dataset.st); stSync(); await saveCfg(); render(); };
+    panel.querySelectorAll("[data-st]").forEach((x) => { x.onchange = stSave; });
+    $('[data-a="nstclr"]').onclick = async () => { panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = false; }); await stSave(); };
     $('[data-a="tmtick"]').onchange = async (e) => { cfg.timed = !!e.target.checked; await saveCfg(); if (!cfg.timed) await bg({ type: "timerOff" }); render(); };
     $('[data-a="nsparts"]').onchange = async (e) => { cfg.nsParts = !!e.target.checked; await saveCfg(); };
     $('[data-a="nsbreakon"]').onchange = async (e) => { cfg.nsBreakOn = !!e.target.checked; if (cfg.nsBreakOn && !(+cfg.nsBreak > 0)) cfg.nsBreak = 5; await saveCfg(); $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn; if (job.running) await bg({ type: "setBreak", min: nsBrk() }); };
@@ -697,6 +710,10 @@
       bg({ type: "gotoRow", row: +a.dataset.goto, rl: a.dataset.rl || "", sheetId: job.sheetId || t.sheetId || "", gid: job.gid || t.gid || "" });
     });
     $('[data-a="start"]').onclick = () => start();
+    panel.querySelectorAll("[data-page]").forEach((b) => b.onclick = () => { if (b.dataset.page === BOTID) return; try { localStorage.setItem("sctrk_page", b.dataset.page); } catch {} location.reload(); });
+    const pgDots = async () => { const o = await chrome.storage.local.get(["sctrk_job", "sctrk_job_u"]).catch(() => ({})); const d = (j) => (j && j.running ? (j.nonstop ? " ● 24/7" : " ● running") : "");
+      const a = panel.querySelector('[data-a="pgm"]'), b = panel.querySelector('[data-a="pgu"]'); if (a) a.textContent = d(o.sctrk_job); if (b) b.textContent = d(o.sctrk_job_u); };
+    pgDots(); chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && (ch.sctrk_job || ch.sctrk_job_u)) pgDots(); });
     $('[data-a="uwbtn"]').onclick = async () => {
       const o = $('[data-a="uwout"]'), b = $('[data-a="uwbtn"]');
       b.disabled = true; o.textContent = "Reading your usps.com tab(s)…";
@@ -748,9 +765,20 @@
   // a stopped / unfinished run can only be continued with the SAME rows - other rows in the boxes mean a new run
   const canCont = () => !!job.canResume && (!job.rangeText || job.rangeText === describeRange());
   // 24/7 rows: From / To (either order), always top → bottom; no To = to the end, and new rows at the bottom are picked up
-  const stVal = () => (cfg.nsStatus !== undefined && cfg.nsStatus !== null ? cfg.nsStatus : cfg.onlyBNF ? "__bnf" : cfg.onlyNF ? "not found" : cfg.onlyBlank ? "__blank" : "");   // the "Check" / "Status" choice (Normal + 24/7)
-  const stList = () => { const v = stVal(); return v && !/^__/.test(v) && v !== "not found" ? v.split("|") : []; };      // one status (In transit …) -> sheet filter
-  const nsStText = () => { const ss = panel && panel.querySelector('[data-a="nst"]'), v = stVal(); if (!v || !ss) return ""; const o = [...ss.options].find((x) => x.value === v); return o ? " · only " + o.text : ""; };
+  // Status-wise run (Normal + 24/7): the ticked statuses. "__blank" = empty Status. Nothing ticked = all statuses.
+  const ST_OPTS = [["__blank","Blank (no status yet)"],["not found","Not found"],["in transit","In transit"],["info received","Info received"],["out for delivery","Out for delivery"],["exception","Exception"],["failed attempt|failed","Failed attempt"],["available for pickup","Available for pickup"],["expired","Expired"]];
+  const stSel = () => {
+    if (Array.isArray(cfg.stSel)) return cfg.stSel;
+    const v = cfg.nsStatus !== undefined && cfg.nsStatus !== null ? cfg.nsStatus : cfg.onlyBNF ? "__bnf" : cfg.onlyNF ? "not found" : cfg.onlyBlank ? "__blank" : "";   // older settings
+    return v === "__bnf" ? ["__blank", "not found"] : v ? [v] : [];
+  };
+  const stParts = () => { const all = stSel().flatMap((v) => (v === "__blank" ? [""] : v.split("|"))); return { blank: all.includes(""), rest: [...new Set(all.filter(Boolean))] }; };
+  const onlyNFset = (r) => r.length === 1 && r[0] === "not found";
+  const stList = () => { const p = stParts(); return !p.blank && !onlyNFset(p.rest) ? p.rest : []; };                 // sheet filter (statuses without "blank")
+  const stSetArr = () => { const p = stParts(); return p.blank && p.rest.length && !onlyNFset(p.rest) ? [""].concat(p.rest) : null; };   // blank + statuses: filtered by the bot
+  const stSync = () => { const p = stParts(); cfg.onlyBlank = p.blank && !p.rest.length; cfg.onlyNF = !p.blank && onlyNFset(p.rest); cfg.onlyBNF = p.blank && onlyNFset(p.rest); };
+  const stNames = () => stSel().map((v) => (ST_OPTS.find((o) => o[0] === v) || [v, v])[1]);
+  const nsStText = () => { const n = stNames(); return n.length ? " · only " + n.join(", ") : ""; };
   const nsRange = () => {
     let f = +cfg.from || 0, t = +cfg.to || 0;
     if (f && t && f > t) [f, t] = [t, f];
@@ -777,7 +805,7 @@
     if (SITE === "side") { document.documentElement.style.background = dark ? "#0D1729" : "#fff"; if (document.body) document.body.style.background = dark ? "#0D1729" : "#fff"; }
   }
   function render() {
-    { const v0 = stVal(); cfg.onlyBlank = v0 === "__blank"; cfg.onlyNF = v0 === "not found"; cfg.onlyBNF = v0 === "__bnf"; }   // the Check / Status list decides
+    stSync();   // the Status-wise run boxes decide
     applyTheme();
     if (!panel || WORKS) return;
     const run = !!job.running;
@@ -806,7 +834,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="utabs"]').disabled = run || uspsMode() === "t123";
     $('[data-a="uspsrow"]').style.display = cfg.sites === "track" ? "none" : "";
     $('[data-a="ubudrow"]').style.display = cfg.sites === "track" || uspsMode() === "t123" ? "none" : "";
-    $('[data-a="cfirst"]').closest("label").style.display = cfg.sites === "usps" && !cfg.nonstop ? "none" : "";   // 24/7 ignores the old Sites choice   // USPS only: no carrier choice        // Track123 only: no USPS option
+    $('[data-a="cfirst"]').closest("label").style.display = (cfg.sites === "usps" && !cfg.nonstop) || (cfg.nonstop && cfg.nsUspsOnly) ? "none" : "";   // 24/7 ignores the old Sites choice   // USPS only: no carrier choice        // Track123 only: no USPS option
     $('[data-a="cfirst"]').disabled = run || cfg.useCarrier === false;
     $('[data-a="gentle"]').disabled = run;
     { const md = cfg.nonstop ? "nonstop" : "normal"; $('[data-a="tmtick"]').checked = !!cfg.timed; $('[data-a="tmtick"]').disabled = run; panel.querySelectorAll("[data-mode]").forEach((x) => { x.classList.toggle("on", x.dataset.mode === md); x.disabled = run; }); }
@@ -834,7 +862,8 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
     if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
     { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = cfg.nonstop ? "" : "none"; sc.parentElement.style.gridTemplateColumns = cfg.nonstop ? "repeat(5,1fr)" : "repeat(4,1fr)"; }   // "changed" is a 24/7 counter
-    panel.querySelectorAll('[data-a="nsst"], [data-a="nst"]').forEach((ss) => { if (document.activeElement !== ss) ss.value = stVal(); if (ss.selectedIndex < 0) ss.value = ""; ss.disabled = run; });
+    { const sel = stSel(); panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = sel.includes(x.dataset.st); x.disabled = run; }); $('[data-a="nstclr"]').disabled = run;
+      const n = stNames(); $('[data-a="nsts"]').textContent = n.length ? n.join(", ") : "All statuses"; }
     $('[data-a="nsparts"]').checked = !!cfg.nsParts; $('[data-a="nsparts"]').disabled = run;
     $('[data-a="nsbreakon"]').checked = !!cfg.nsBreakOn; $('[data-a="nsbreak"]').disabled = !cfg.nsBreakOn;
     $('[data-a="usrow"]').style.display = cfg.nonstop && cfg.useCarrier !== false ? "" : "none";   // 24/7 only - in Normal mode the "USPS rows" choice does this job   // 24/7 ignores the old Sites choice (it is hidden there, so it could never be changed)
@@ -887,14 +916,14 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     const total = job.total || 0;
     let cur;
     if (run) {
-      const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : s.site === "t17" ? "17track tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${+s.top || parseInt(s.rows, 10) || ""}" data-rl="${esc(s.rl || "")}" title="${/[–-]/.test(s.rows) && (parseInt(String(s.rows).split(/[–-]/)[1], 10) - (+s.top || 0)) >= (s.n || 0) ? "Rows are spread out (a filter or only blanks): opens the top row of the range" : "Show this row in the sheet"}"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
+      const ws = Object.entries(job.wstate || {}).map(([w, s]) => `<a data-wtab="${+w}" title="Open this tab">${s.site === "usps" ? "USPS tab" : s.site === "t17" ? "AfterShip tab" : "Tab"} ${w}</a>: ${s.state === "tracking" ? `rows <a data-goto="${+s.top || parseInt(s.rows, 10) || ""}" data-rl="${esc(s.rl || "")}" title="${/[–-]/.test(s.rows) && (parseInt(String(s.rows).split(/[–-]/)[1], 10) - (+s.top || 0)) >= (s.n || 0) ? "Rows are spread out (a filter or only blanks): opens the top row of the range" : "Show this row in the sheet"}"><b>${esc(s.rows)}</b></a> (${s.n})${s.code ? " · " + esc(s.code) : ""}` : esc(s.state || "")}`);
       cur = `<b>${done}</b> of <b>${total}</b> checked${rate ? ` · <b>${rate}</b>/min` : ""} · <b>${job.left || 0}</b> waiting · ${job.writing || job.pending ? `<b>${job.pending}</b> being written` : "sheet up to date"}${job.round > 1 ? ` · retry round ${job.round}` : ""}${job.active && job.active < job.tabs && Object.values(job.wstate || {}).some((x) => x.site !== "usps") ? ` · <b style="color:var(--gold)">slowed down: ${job.active} of ${job.tabs} tabs</b>` : ""}${job.coolUntil > Date.now() ? ` · break ${Math.ceil((job.coolUntil - Date.now()) / 1000)} s` : ""}${job.ustop ? ` · <b style="color:var(--gold)">usps.com stopped (${job.ustop === "budget" ? "daily limit reached" : "blocked"}) - USPS rows left for “Only blank”</b>` : job.ucap && job.utabs && job.ucap < job.utabs ? ` · <b style="color:var(--gold)">USPS slowed down: up to ${job.ucap} of ${job.utabs} tabs</b>` : ""}${job.ubudget && Object.values(job.wstate || {}).some((x) => x.site === "usps") ? ` · usps.com today ${job.uday || 0}/${job.ubudget}` : ""}${job.ucool > Date.now() ? ` · USPS break ${Math.ceil((job.ucool - Date.now()) / 1000)} s` : ""}<br>${ws.join("<br>")}`;
       if (job.nonstop && job.timed) cur = `<b>⏱ Timed run</b>${job.nsPartOf > 1 ? ` · part ${job.nsPartNo} of ${job.nsPartOf}` : ""} · one pass, then the tabs close` + "<br>" + cur;
       else if (job.nonstop) cur = (job.nsBetween ? `<b>🔁 24/7</b> · round ${job.nsRoundNo} done - ${job.nsNextAt > Date.now() + 30000 ? `break, next round at <b>${new Date(job.nsNextAt).toTimeString().slice(0, 5)}</b>` : "next round is starting"} (by itself)` : `<b>🔁 24/7</b> · round ${job.nsRoundNo}${job.nsPartOf > 1 ? ` · part ${job.nsPartNo} of ${job.nsPartOf}` : ""} · new rows are picked up automatically`) + "<br>" + cur;
       if (job.paused && job.pausedBy === "user") cur = `<b>⏸ Paused</b>${job.inflight ? ` - ${job.inflight} tab${job.inflight > 1 ? "s are" : " is"} finishing the batch they're on` : ""}. Click <b>▶ Resume</b> to carry on.<br>` + cur;
       else if (job.paused) cur = `Batch done. Click <b>▶ Next 100</b> for the next batch.<br>` + cur;
     } else if (job.canResume) cur = `${esc(job.note || "Stopped")} · <b>${job.left}</b> numbers not done yet${job.rangeText ? ` of the last run (<b>${esc(job.rangeText)}</b>)` : ""} - <b>▶ Continue</b> goes on with that run, <b>↺ From the start</b> starts over.`;
-    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop && cfg.timed ? `Ready · timed mode · ${nsRange().text} · ${tmState.tm && tmState.tm.on && tmState.next ? "timer ON, next run " + new Date(tmState.next).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "timer is off"}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : stList().length ? nsStText().replace(" · ", "") + " rows · " : ""}${describeRange()}`;
+    else cur = job.note ? `${esc(job.note)}${total ? ` · ${done} of ${total} checked${rate ? ` · ${rate}/min` : ""}${job.gaveUp ? ` · ${job.gaveUp} without a status` : ""}` : ""}` : cfg.nonstop && cfg.timed ? `Ready · timed mode · ${nsRange().text} · ${tmState.tm && tmState.tm.on && tmState.next ? "timer ON, next run " + new Date(tmState.next).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "timer is off"}` : cfg.nonstop ? `Ready · ${nsRange().text} · every row once per round, Delivered skipped` : `Ready · ${cfg.onlyBNF ? "only empty + “Not found” rows · " : cfg.onlyNF ? "only “Not found” rows · " : cfg.onlyBlank ? "only rows with an empty Status · " : stSel().length ? nsStText().replace(" · ", "") + " rows · " : ""}${describeRange()}`;
     $('[data-a="cur"]').innerHTML = cur;
     {
       const pb = $('[data-a="pbar"]'), finished = !run && /finished/i.test(job.note || "");
@@ -915,6 +944,17 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     $('[data-a="sNot"]').textContent = t.notDelivered || 0;
     $('[data-a="sNF"]').textContent = t.notFound || 0;
     $('[data-a="sChg"]').textContent = t.changed || 0;
+    // ---- two bots: each page shows only its own settings ----
+    { const hide = (q) => { const e = panel.querySelector(q); if (e) e.style.display = "none"; };
+      const hideLbl = (q) => { const e = panel.querySelector(q); if (e && e.closest("label")) e.closest("label").style.display = "none"; };
+      hide('[data-a="usrow"]');                                        // Sites switch: each bot has its own site now
+      if (BOTID === "u") {       // USPS bot: usps.com only, 35 per page - no Track123 speed, no carrier choice, no Sites
+        hide('[data-a="whatsec"]'); hideLbl('[data-a="cfirst"]'); hide('[data-a="uspsrow"]');
+        const sp = panel.querySelector('[data-a="tabsel"]'); if (sp && sp.closest(".sec")) sp.closest(".sec").style.display = "none";
+        const ub = panel.querySelector('[data-a="ubudrow"]'), up = panel.querySelector('[data-a="upacerow"]'); if (ub) ub.style.display = ""; if (up) up.style.display = "";
+      } else {                  // Track123 + AfterShip bot: USPS rows are left for the USPS bot
+        hide('[data-a="uspsrow"]'); hide('[data-a="ubudrow"]'); hide('[data-a="upacerow"]'); hide('[data-a="whatsec"]');
+      } }
   }
 
   // ---------------- problem shipments of the last run (Exception / Failed attempt / Expired / no movement 7+ days) ----------------
@@ -935,12 +975,12 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (!ok) { try { const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); ok = document.execCommand("copy"); ta.remove(); } catch {} }
       e.target.textContent = ok ? "✓ Copied" : "Copy failed"; setTimeout(() => (e.target.textContent = "Copy list"), 1500);
     };
-    el.querySelector('[data-p="x"]').onclick = () => store.set("sctrk_problems", Object.assign({}, p, { hiddenAt: Date.now() }));
+    el.querySelector('[data-p="x"]').onclick = () => store.set(("sctrk_problems" + SFX), Object.assign({}, p, { hiddenAt: Date.now() }));
   }
 
   // ---------------- start (sheet page or Track123 page) ----------------
   async function start(arm) {
-    { const v0 = stVal(); cfg.onlyBlank = v0 === "__blank"; cfg.onlyNF = v0 === "not found"; cfg.onlyBNF = v0 === "__bnf"; }   // the Check / Status list decides
+    stSync();   // the Status-wise run boxes decide
     if (arm && job.running) { log("Stop the run first, then turn the timer on.", "warn"); return; }
     if (job.running && job.paused) { await bg({ type: "resume" }); return; }
     if (job.running) return;
@@ -966,16 +1006,17 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };
+    msg.stSet = stSetArr();      // empty Status + some statuses together: the bot picks them out
     if (cfg.nonstop) {        // 24/7: the rows in From / To (empty = whole sheet) top → bottom, every row except finished ones, Track123 + usps.com at the same time
       const nr = nsRange();
       const both = cfg.useCarrier !== false;
       const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
-      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: stVal() === "not found" ? ["not found"] : stList(), onlyNF: false, onlyBlank: stVal() === "__blank", onlyBNF: stVal() === "__bnf", sites: "",
-        carrierFirst: !!cfg.carrierFirst, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() });
+      Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: cfg.onlyNF ? ["not found"] : stList(), onlyNF: false, onlyBlank: !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF, sites: "",
+        carrierFirst: !!cfg.carrierFirst && !cfg.nsUspsOnly, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() });
       if (!msg.couriers.length && both) msg.couriers = await courierList();
     }
     // scheduled runs repeat the settings of the last ▶ Start (sheet, rows, speed, sites, USPS…)
-    if (!job.canResume && !cfg.nonstop) await store.set("sctrk_lastStart", Object.assign({}, msg, { resume: false, selfTab: null, savedAt: Date.now() }));
+    if (!job.canResume && !cfg.nonstop) await store.set(("sctrk_lastStart" + SFX), Object.assign({}, msg, { resume: false, selfTab: null, savedAt: Date.now() }));
     if (arm) {                // Timed mode: save today's settings and arm the clock - nothing starts now
       const r0 = await bg({ type: "timerSet", timer: Object.assign({}, cfg.tm, { on: true }), m: Object.assign({}, msg, { resume: false, selfTab: null }) });
       const st0 = $('[data-a="start"]'); if (st0) st0.disabled = false;
@@ -1052,7 +1093,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
             : b.why === "cool" ? `${SITE === "usps" ? "usps.com" : "Track123"} needs a break - carrying on in ${sec >= 3600 ? Math.floor(sec / 3600) + " h " + Math.ceil((sec % 3600) / 60) + " min" : sec >= 90 ? Math.ceil(sec / 60) + " min" : sec + " s"}`
             : b.why === "retrywait" ? `Giving Track123 time to finish asking the carriers - trying the leftover numbers again in ${sec >= 90 ? Math.ceil(sec / 60) + " min" : sec + " s"}`
             : b.why === "slow" ? "Resting this tab - the bot slowed down (speeds up again by itself)"
-            : b.why === "t17wait" ? "17track waits until Track123 has finished this round, then checks the Not found numbers"
+            : b.why === "t17wait" ? "AfterShip waits until Track123 has finished this round, then checks the Not found numbers (20 at a time)"
             : b.why === "rest" ? `Short pause · next batch in ${sec} s`
             : "Waiting for the other tabs to finish…");
           await sleep(b.until ? Math.min(1500, Math.max(300, b.until - Date.now())) : 1500); continue;
@@ -1062,6 +1103,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
         const same = SITE === "usps" ? (/\/tracking\//.test(location.pathname)
             && decodeURIComponent(location.pathname + location.search).replace(/[^A-Za-z0-9]/g, "").toUpperCase().includes(b.tns.join("").toUpperCase()))
             || (() => { const k = uspsCards(); return b.tns.some((t) => k.has(t)); })()      // the results are already on screen
+          : SITE === "t17" && ASHIP ? (() => { const h = String(new URLSearchParams(location.search).get("t") || "").toUpperCase(); return b.tns.every((t) => h.includes(t.toUpperCase())); })()
           : SITE === "t17" ? (() => { const h = decodeURIComponent(location.hash || "").toUpperCase(); return b.tns.every((t) => h.includes(t)); })()
           : here.length === b.tns.length && b.tns.every((t) => here.includes(t));
         if (!same) {                                           // open this batch on Track123 - the page reloads and the bot carries on
@@ -1072,11 +1114,11 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
           navigating = true;        // this page is going away - don't start another engine on it
           setTimeout(() => { navigating = false; maybeWork(true); }, 25000);   // the site didn't load it: try again
           location.href = b.url;
-          if (SITE === "t17") setTimeout(() => location.reload(), 150);    // 17track only changes the #part - reload so the new numbers load
+          if (SITE === "t17" && !ASHIP) setTimeout(() => location.reload(), 150);    // 17track only changes the #part - reload so the new numbers load
           return;
         }
         sessionStorage.removeItem("sctrk_opens");
-        const ok = SITE === "usps" ? await trackUsps(b) : SITE === "t17" ? await track17(b) : await track(b);
+        const ok = SITE === "usps" ? await trackUsps(b) : SITE === "t17" ? await (ASHIP ? trackAS(b) : track17(b)) : await track(b);
         if (!ok || navigating) break;          // stopped, or the page is reloading
         // results are handed in - the loop takes the next 100 straight away
       }
@@ -1214,7 +1256,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
     if (!writes.length && apiErrors.length) log(`Track123 said: ${apiErrors[apiErrors.length - 1].msg || apiErrors[apiErrors.length - 1].code}`, "bad");
     const summ = Object.entries(counts).sort((a, c) => c[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(" · ");
     const nsN = unresolved.length - nfAgain - nf17;
-    log(`Rows ${rowsOf(b)}${b.code ? ` (${b.code})` : ""}: ${summ || "no statuses"}${nfAgain ? ` · ${nfAgain} Not found - trying again on Track123` : ""}${nf17 ? ` · ${nf17} still Not found - going to 17track` : ""}${nsN > 0 ? ` · ${nsN} without a status yet (retried at the end)` : ""}`, nsN > 0 ? "warn" : "");
+    log(`Rows ${rowsOf(b)}${b.code ? ` (${b.code})` : ""}: ${summ || "no statuses"}${nfAgain ? ` · ${nfAgain} Not found - trying again on Track123` : ""}${nf17 ? ` · ${nf17} still Not found - going to AfterShip (end of round)` : ""}${nsN > 0 ? ` · ${nsN} without a status yet (retried at the end)` : ""}`, nsN > 0 ? "warn" : "");
     // tell the dispatcher if Track123 pushed back, so it can slow down by itself
     const empty = b.tns.length >= 10 && noStatus > b.tns.length * 0.5;
     // Track123 rate-limit note ("The operation is too frequent and has been restricted") - the bot pauses and lowers tabs
@@ -1274,6 +1316,95 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       m.set(tn, { st, raw, busy, date, ev, restricted: /access restricted|upgrade your account|usage credits/i.test(card.innerText || "") });
     });
     return m;
+  }
+  // ---------------- AfterShip (the Not found numbers, 20 at a time) ----------------
+  // aftership.com/track?t=A%2CB%2C… shows one summary per number inside the #tracking widget (shadow DOM):
+  //   number · status ("Delivered on" / "In transit" / "Not found" …) · date · carrier · last date · status tag
+  const AS_ST = ["Delivered", "Out for delivery", "Available for pickup", "Failed attempt", "Exception", "Expired", "In transit", "Info received", "Pending", "Not found"];
+  const dmyFirst = (() => { try { return new Intl.DateTimeFormat(navigator.language).formatToParts(new Date(2026, 0, 31))[0].type === "day"; } catch { return false; } })();
+  function asDate(s) {        // "11/12/2026 16:09" (day/month or month/day, like this browser) -> "2026-12-11 16:09"
+    const m = String(s || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?$/);
+    if (!m) return "";
+    let d = +m[1], mo = +m[2]; if (!dmyFirst) [d, mo] = [mo, d]; if (mo > 12) [d, mo] = [mo, d];
+    const p = (n) => String(n).padStart(2, "0");
+    return `${m[3]}-${p(mo)}-${p(d)}${m[4] ? ` ${p(m[4])}:${m[5]}` : ""}`;
+  }
+  function cardsAS() {
+    const m = new Map(), host = document.querySelector("#tracking"), root = host && (host.shadowRoot || host);
+    if (!root) return m;
+    root.querySelectorAll(".shipment-summary-grid").forEach((g) => {
+      const lines = (g.innerText || "").split("\n").map((x) => x.trim()).filter(Boolean);
+      const tn = (lines[0] || "").replace(/\s+/g, "").toUpperCase();
+      if (!tn || m.has(tn)) return;
+      const tag = lines.slice(1).map((x) => AS_ST.find((s) => s.toLowerCase() === x.toLowerCase())).filter(Boolean);
+      const st = tag.length ? tag[tag.length - 1] : "";
+      const dates = lines.filter((x) => /^\d{1,2}\/\d{1,2}\/\d{4}( \d{1,2}:\d{2})?$/.test(x));
+      const last = dates.length ? asDate(dates[dates.length - 1]) : "";
+      const carrier = lines.find((x, i) => i > 1 && !AS_ST.some((s) => s.toLowerCase() === x.toLowerCase()) && !/^\d{1,2}\//.test(x) && x !== "-" && !/^delivered on$|^select carrier$|^no information/i.test(x)) || "";
+      m.set(tn, { st, raw: lines.slice(1).join(" "), date: last, carrier });
+    });
+    return m;
+  }
+  // AfterShip sometimes shows a "Verify you are human" box (Cloudflare). The bot never ticks it - it asks you to, and waits (up to 10 min).
+  function asCheck() {
+    const host = document.querySelector("#tracking"), root = host && host.shadowRoot;
+    const fr = root && root.querySelector(".ptp-captcha-frame");
+    const vis = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+    return vis(fr) || [...document.querySelectorAll('[id^="TURNSTILE_INSTANCE"]')].some(vis);
+  }
+  async function trackAS(b) {
+    bg({ type: "state", state: "tracking" });
+    let t0 = Date.now(), lastHb = 0, cards = new Map(), checkSince = 0, clicked = false;
+    while (true) {
+      await sleep(1000);
+      if (!job.running) { hideCd(); return false; }
+      if (Date.now() - lastHb > 10000) { lastHb = Date.now(); bg({ type: "hb" }); }
+      cards = cardsAS();
+      if (!cards.size && asCheck()) {               // human check on screen: wait for you (the time limit doesn't run)
+        if (!checkSince) {
+          checkSince = Date.now();
+          log("AfterShip is showing “Verify you are human” - please tick it in the AfterShip tab. The bot waits (Track123 carries on).", "warn");
+          bg({ type: "alert", text: `AfterShip tab ${WORKER} needs “Verify you are human” - tick it there, the bot waits.` });
+          bg({ type: "focusTab" });
+        }
+        setCd("AfterShip · waiting for you to tick “Verify you are human”");
+        if (Date.now() - checkSince > 600000) { bg({ type: "alert", text: "" }); log("AfterShip check not done in 10 min - these numbers are tried again later.", "warn"); break; }
+        t0 = Date.now(); continue;
+      }
+      if (checkSince) { checkSince = 0; bg({ type: "alert", text: "" }); log("AfterShip check done ✓"); }
+      if (!cards.size && !clicked && Date.now() - t0 > 15000) {     // nothing after 15 s: press AfterShip's own Track button once
+        const root = (document.querySelector("#tracking") || {}).shadowRoot;
+        const btn = root && [...root.querySelectorAll("button")].find((x) => /^\s*track\s*$/i.test(x.textContent || ""));
+        if (btn) { clicked = true; btn.click(); }
+      }
+      const late = Date.now() - t0 > 45000;          // "Pending" = AfterShip is still asking - after 45 s it counts as Not found
+      const have = b.tns.filter((t) => { const k = getT(cards, t); return k && k.st && (k.st !== "Pending" || late); }).length;
+      setCd(`AfterShip · rows ${rowsOf(b)} · ${have}/${b.tns.length} answered`);
+      if (have === b.tns.length || harvestNow || Date.now() - t0 > 90000) break;
+    }
+    const writes = [], unresolved = [], counts = {};
+    let red = 0;
+    const byTn = new Map();
+    b.items.forEach((it) => { const k = it.tn.toUpperCase(); if (!byTn.has(k)) byTn.set(k, []); byTn.get(k).push(it); });
+    for (const tn of b.tns) {
+      const k = getT(cards, tn), its = byTn.get(tn) || [];
+      if (!k || !k.st) { its.forEach((it) => unresolved.push({ row: it.row, tn: it.tn, code: "", site: "t17", t17tries: (it.t17tries || 0) + 1 })); continue; }
+      const st = k.st === "Pending" ? "Not found" : k.st;
+      if (st === "Not found") {
+        counts["Not found"] = (counts["Not found"] || 0) + 1; red++;
+        its.forEach((it) => writes.push({ row: it.row, tn: it.tn, status: "Not found", t123: "Not found (Track123 + AfterShip)", st: "Not found", del: false, red: true, checked: now(), date: now() }));
+        continue;
+      }
+      counts[st] = (counts[st] || 0) + 1;
+      const isDel = st === "Delivered";
+      const status = cfg.style === "simple" ? (isDel ? cfg.deliveredText || "Delivered" : cfg.notDeliveredText || "not delivered") : st;
+      its.forEach((it) => writes.push({ row: it.row, tn: it.tn, status, t123: "AfterShip: " + st + (k.carrier ? " (" + k.carrier + ")" : ""), st, del: isDel,
+        delivered: isDel ? k.date : "", last: `${k.carrier}${k.date ? " (" + k.date + ")" : ""}`.trim(), checked: now(), date: k.date || now() }));
+    }
+    const summ = Object.entries(counts).sort((a, c) => c[1] - a[1]).map(([x, v]) => `${x} ${v}`).join(" · ");
+    log(`AfterShip · rows ${rowsOf(b)}: ${summ || "no answer"}${red ? ` · ${red} → “Not found” (red)` : ""}${unresolved.length ? ` · ${unresolved.length} no answer yet (tried again)` : ""}`, unresolved.length ? "warn" : "ok");
+    await bg({ type: "result", writes, counts, unresolved, signal: {} });
+    return true;
   }
   async function track17(b) {
     bg({ type: "state", state: "tracking" });
@@ -1579,7 +1710,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       if (ss) {
         const so = ov.querySelector('[data-s="schedout"]');
         const show = async (next) => {
-          const last = await store.get("sctrk_lastStart", null);
+          const last = await store.get(("sctrk_lastStart" + SFX), null);
           so.innerHTML = (next ? `<span class="ok">Next run: ${new Date(next).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>` : "Schedule is off.")
             + (cfg.schedule && cfg.schedule.on ? (last ? `<br>Uses the settings of your Start on ${new Date(last.savedAt).toLocaleString()} - ${esc(last.sheetName || "sheet")} · ${esc(last.rangeText || "")}` : `<br><span class="bad">Press ▶ Start once by hand - the schedule repeats that Start's settings.</span>`) : "");
         };
@@ -1589,7 +1720,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
           const r = await bg({ type: "schedule", sched: cfg.schedule });
           show(r && r.next);
         };
-        store.get("sctrk_schedNext", 0).then((n) => show(cfg.schedule && cfg.schedule.on ? n : 0));
+        store.get(("sctrk_schedNext" + SFX), 0).then((n) => show(cfg.schedule && cfg.schedule.on ? n : 0));
       }
       const tm = ov.querySelector('[data-s="team"]');
       if (tm) tm.onclick = () => {
@@ -1660,7 +1791,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
 
   // ---------------- boot ----------------
   async function boot() {
-    cfg = Object.assign({}, DEFAULTS, await store.get(CFG_KEY, {}));
+    cfg = Object.assign({}, DEFAULTS, await store.get(CFG_KEY, null) || (BOTID === "u" ? Object.assign(await store.get("sctrk_cfg", {}), { timed: false }) : {}));
     delete cfg.skipDelivered; if (!String(cfg.uspsFilter || '').trim()) cfg.uspsFilter = DEFAULTS.uspsFilter;
     try {   // team settings file in the bot folder (newer than this PC's settings wins)
       const r = await fetch(chrome.runtime.getURL("team-settings.json"));
@@ -1692,13 +1823,14 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       chrome.tabs.onUpdated.addListener((_id, ch, t) => { if (t.active && (ch.url || ch.title)) upd(); });
       upd();
     }
-    tmState.tm = await store.get("sctrk_timer", null); tmState.next = await store.get("sctrk_timerNext", 0);
+    tmState.tm = await store.get(("sctrk_timer" + SFX), null); tmState.next = await store.get(("sctrk_timerNext" + SFX), 0);
     render(); paintLog();
-    if (!WORKS) store.get("sctrk_problems", null).then(paintProbs);
+    if (!WORKS) store.get(("sctrk_problems" + SFX), null).then(paintProbs);
     chrome.storage.onChanged.addListener((ch, area) => {
       if (area !== "local") return;
-      if (ch.sctrk_problems && !WORKS) paintProbs(ch.sctrk_problems.newValue || null);
-      if (ch.sctrk_timer || ch.sctrk_timerNext) { if (ch.sctrk_timer) tmState.tm = ch.sctrk_timer.newValue || null; if (ch.sctrk_timerNext) tmState.next = ch.sctrk_timerNext.newValue || 0; render(); }
+      { const cp = ch["sctrk_problems" + SFX]; if (cp && !WORKS) paintProbs(cp.newValue || null); }
+      { const a = ch["sctrk_timer" + SFX], b = ch["sctrk_timerNext" + SFX]; if (a || b) { if (a) tmState.tm = a.newValue || null; if (b) tmState.next = b.newValue || 0; render(); } }
+      if (false) { render(); }
       if (ch[JOB_KEY]) { job = ch[JOB_KEY].newValue || {}; render(); if (job.running) maybeWork(); }
       if (ch[LOG_KEY]) { logLines = ch[LOG_KEY].newValue || []; paintLog(); }
       if (ch[CFG_KEY]) { cfg = Object.assign({}, DEFAULTS, ch[CFG_KEY].newValue || {}); if (!String(cfg.url || "").trim()) cfg.url = DEFAULT_URL; render(); }
