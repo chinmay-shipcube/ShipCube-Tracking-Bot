@@ -953,6 +953,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
         const sp = panel.querySelector('[data-a="tabsel"]'); if (sp && sp.closest(".sec")) sp.closest(".sec").style.display = "none";
         const ub = panel.querySelector('[data-a="ubudrow"]'), up = panel.querySelector('[data-a="upacerow"]'); if (ub) ub.style.display = ""; if (up) up.style.display = "";
       } else {                  // Track123 + AfterShip bot: USPS rows are left for the USPS bot
+        { const cf = panel.querySelector('[data-a="cfirst"]'); if (cf) { cf.closest("label").style.display = ""; cf.disabled = run; } }   // "Several carriers" always here (an old Sites = USPS only choice no longer hides it)
         hide('[data-a="uspsrow"]'); hide('[data-a="ubudrow"]'); hide('[data-a="upacerow"]'); hide('[data-a="whatsec"]');
       } }
   }
@@ -1000,7 +1001,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       .map(([a, c]) => [a.toLowerCase().replace(/[_\-]+/g, " ").replace(/\s+/g, " ").trim(), c.trim()]).filter(([a, c]) => a && c);
     const prefixRules = String(cfg.prefixMap || "").split(/\n/).map((l) => l.split("=")).filter((p) => p.length === 2)
       .map(([a, c]) => [a.trim().toUpperCase(), c.trim()]).filter(([a, c]) => a && c);
-    const couriers = cfg.useCarrier === false || job.canResume || cfg.sites === "usps" ? [] : await courierList();
+    const couriers = cfg.useCarrier === false || job.canResume || BOTID === "u" ? [] : await courierList();   // (an old Sites = USPS only choice no longer blocks the carrier list on the Track123 page)
     const only = cfg.onlyNF && !cfg.onlyBNF ? ["not found"] : stList();      // one status (In transit, Info received …) from the Check list
     const msg = { type: "startRun", uspsFilter: cfg.uspsFilter, resume: !!job.canResume, req, deliveredText: cfg.style === "simple" ? cfg.deliveredText || "Delivered" : "Delivered", mode: "auto", tabs: cfg.tabs, carrierRules, prefixRules, db: !!cfg.db, only, onlyNF: !cfg.onlyBNF && !!cfg.onlyNF, onlyBlank: !cfg.onlyBNF && !cfg.onlyNF && !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF,
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
@@ -1012,7 +1013,7 @@ $('[data-a="gentle"]').checked = cfg.gentle !== false; $('[data-a="cfirst"]').ch
       const both = cfg.useCarrier !== false;
       const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
       Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: 1, only: cfg.onlyNF ? ["not found"] : stList(), onlyNF: false, onlyBlank: !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF, sites: "",
-        carrierFirst: !!cfg.carrierFirst && !cfg.nsUspsOnly, uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() });
+        carrierFirst: !!cfg.carrierFirst && BOTID !== "u", uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() });
       if (!msg.couriers.length && both) msg.couriers = await courierList();
     }
     // scheduled runs repeat the settings of the last ▶ Start (sheet, rows, speed, sites, USPS…)
