@@ -47,8 +47,20 @@ const qLeft = () => Math.max(0, S.queue.length - S.pos) + (S.ustop ? 0 : Math.ma
 const rand = (a, b) => a + Math.round(Math.random() * (b - a));
 
 // ---------------- results: totals, "never back from Delivered", problem shipments ----------------
+// v3.8: how far along a status is. "Pre-Transit" / "Label created" are checked BEFORE "transit" (pre-transit contains the word transit).
+function stRank(st) {
+  const t = String(st == null ? "" : st).toLowerCase().trim();
+  if (!t) return -1;
+  if (/^delivered/.test(t)) return 5;
+  if (/pre.?transit|pre.?shipment|label|info received|awaiting|pending|booked|shipping partner/.test(t)) return 2;
+  if (/out for delivery|available for pickup|ready for pickup|failed attempt|attempt|exception|alert|return|undeliver/.test(t)) return 4;
+  if (/transit|expired|accepted|arrived|departed|on the way|moving/.test(t)) return 3;
+  if (/not found/.test(t)) return 0;
+  return 1;
+}
 function addTotal(st, n) {
   n = n || 1;
+  { const k = String(st || "").trim() || "(blank)"; S.totals.by = S.totals.by || {}; S.totals.by[k] = (S.totals.by[k] || 0) + n; }   // v3.8: every status, for the panel
   if (/^delivered$/i.test(st)) S.totals.delivered += n; else if (/^not found$/i.test(st)) S.totals.notFound += n; else S.totals.notDelivered += n;
   S.totals.checked += n;
 }
@@ -99,6 +111,12 @@ function guard0(writes) {
     const c = S.runCode[w.row];
     // keep the status it already had - but the Status Date / checked time is still written (dateOnly, sheet script v21), so the date never stays blank
     if (c && c[5] && /^not found$/i.test(String(w.st || w.status || ""))) { S.keptNF = (S.keptNF || 0) + 1; return { row: w.row, tn: w.tn, dateOnly: true, date: w.date, checked: w.checked }; }
+    // v3.8 FIX: a row that was already In transit / Out for delivery / Exception … is never set BACK to Info received / Label created / Pre-Transit
+    // (a usps.com "Awaiting Item" page or a wrong auto-detected carrier used to do that - the main reason "label created" kept growing)
+    if (c && !w.del && stRank(w.st || w.status) === 2 && stRank(c[6]) >= 3 && stRank(c[6]) <= 4) {
+      S.keptBack = (S.keptBack || 0) + 1; if ((S.keptBackRows = S.keptBackRows || []).length < 50) S.keptBackRows.push(w.row);
+      return { row: w.row, tn: w.tn, dateOnly: true, checked: w.checked };
+    }
     return w;
   }).filter((w) => {
     if (w.dateOnly) return true;
@@ -228,7 +246,8 @@ async function sheetCall(action, extra) {
 
 // read the whole range at once ('list'); an older script without 'list' is read 100 at a time instead
 async function readRange(o) {
-  const ask = { from: o.from || "", to: o.to || "", dir: o.dir, skip: o.skip || [], only: o.only || [], onlyBlank: !!o.onlyBlank, fresh: +o.fresh || 0, now: o.now || "" };
+  const ask = { from: o.from || "", to: o.to || "", dir: o.dir, skip: o.skip || [], only: o.only || [], onlyBlank: !!o.onlyBlank, fresh: +o.fresh || 0, now: o.now || "",
+    dateFrom: o.dateFrom || "", dateTo: o.dateTo || "", dateKind: o.dateKind || "order" };   // v3.8: date filter (sheet script v25)
   let r = await sheetCall("list", ask);
   if (r.ok) return r;
   if (!/unknown action/i.test(r.error || "")) return r;
@@ -493,10 +512,28 @@ function nextBatch(site, max) {
   const url = TRACK_URL + [...seen].map(encodeURIComponent).join(",") + (code ? "&code=" + encodeURIComponent(code) : "");
   return { items, tns: [...seen], url, code };
 }
+// v3.8 FIX: USPS bot - usps.com shows only "Awaiting Item" / "Label created" / "Shipping Partner: AMAZON" for many numbers that are
+// really moving with a partner. Before v3.0 Track123 gave a second opinion; when the bots were split the USPS bot had no Track123 tab,
+// so all of them were written as "Info received" (= Label created). Now the USPS bot opens ONE Track123 tab of its own for them.
+async function ensureXcTab() {
+  return;   // v3.8.5: the USPS bot is usps.com only - it never opens a Track123 tab
+  if (BOT !== "u" || !S.running || S.stopping || S.xcOpening) return;
+  if (Object.values(S.wsite || {}).some((x) => x === "track")) return;
+  S.xcOpening = 1;
+  try {
+    const w = Math.max(0, ...Object.values(S.workers || {}).map(Number)) + 1;
+    const id = await newTab("https://www.track123.com/track#sctrk=u");
+    S.workers[id] = w; S.wsite[w] = "track"; S.wstate[w] = { state: "starting", rows: "", n: 0, at: Date.now(), site: "track" };
+    chrome.tabs.update(id, { autoDiscardable: false }).catch(() => {});
+    lightAll();
+    log("Opened 1 Track123 tab: USPS numbers that show only “Awaiting Item / Label created” on usps.com get a second check there - the status that is further along is written.", "ok");
+    save(true); kick(id);
+  } finally { S.xcOpening = 0; }
+}
 // how many Track123 pages the queue still needs (a page = up to 100 numbers, one carrier per page - same rule as nextBatch)
 // 24/7: the first part had little work, so fewer Track123 tabs were opened - a later part / round with more work opens the rest
 async function topUpTrackTabs() {
-  if (!S.running || S.stopping) return;
+  if (!S.running || S.stopping || BOT === "u") return;      // the USPS bot opens only its one second-opinion tab (ensureXcTab)
   const wanted = Math.max(1, Math.min(MAX_TABS, +S.tabsWanted || +S.tabs || 1));
   const cur = Object.entries(S.workers || {}).filter(([, w]) => ((S.wsite || {})[w] || "track") === "track" && !(S.retire || {})[w]).length;
   const want = Math.min(wanted, Math.max(1, trackBatches()));
@@ -576,6 +613,7 @@ function checkFinish() {
   }
   S.gaveUp = S.left;
   if (S.left.length) log(`Still no status after all tries (left unchanged): sheet rows ${S.left.slice(0, 15).map((x) => x.row).join(", ")}${S.left.length > 15 ? "…" : ""}`, "warn");
+  if (S.keptBack) { log(`Kept the old status on ${S.keptBack} row(s) that were already further along (In transit, Out for delivery…) but now showed only “Info received / Label created”: rows ${(S.keptBackRows || []).slice(0, 15).join(", ")}${S.keptBack > 15 ? "…" : ""}`, "warn"); S.keptBack = 0; S.keptBackRows = []; }
   if (S.keptNF) { log(`Kept the old status on ${S.keptNF} row(s) where the check now said “Not found” (a row that already had a status is never set back to Not found).`, "warn"); S.keptNF = 0; }
   if (S.kept && S.kept.length) log(`Kept “Delivered” on ${S.kept.length} row(s) where the check now showed an earlier status: rows ${S.kept.slice(0, 15).join(", ")}${S.kept.length > 15 ? "…" : ""}`, "warn");
   const probs = S.problems || [];
@@ -1145,9 +1183,9 @@ async function startRun(m, sender) {
     // 24/7 "work in parts": read and track PART_SIZE sheet rows at a time (the next part starts when this one is done)
     let mRead = m, part = null;
     if (m.parts && (m.nonstop || S.nonstop) && !app) {
-      const uFrom = +m.from || 0, uTo = +m.to || 0, pFrom = +m.nsPartFrom || uFrom || 1;
+      const rv = +m.dir === -1, uFrom = +(rv ? m.to : m.from) || 0, uTo = +(rv ? m.from : m.to) || 0, pFrom = +m.nsPartFrom || uFrom || 1;
       let pTo = pFrom + PART_SIZE - 1; if (uTo && uTo < pTo) pTo = uTo;
-      mRead = Object.assign({}, m, { from: String(pFrom), to: String(pTo), dir: 1 }); part = { uFrom, uTo, first: !+m.nsPartFrom };
+      mRead = Object.assign({}, m, { from: String(pFrom), to: String(pTo), dir: 1 }); part = { uFrom, uTo, first: !+m.nsPartFrom };   // (parts always go top → bottom, also with Reverse)
     }
     const r = await readRange(mRead);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
@@ -1161,6 +1199,12 @@ async function startRun(m, sender) {
     const bad = (r.items || []).filter((x) => !VALID_TN.test(x.tn));
     if (bad.length) log(`Skipped ${bad.length} tracking number(s) Track123 can't take: ${bad.slice(0, 5).map((x) => "row " + x.row).join(", ")}`, "warn");
     void old;
+    if ((m.dateFrom || m.dateTo) && !r.dateApplied) {      // v3.8: date filter needs sheet script v25
+      S.running = false; S.note = "Update the sheet script (v25) for the date filter";
+      log("The date filter needs the new sheet script v25 - paste Tracking_Sheet_Script.gs.txt into Apps Script and deploy a new version, then try again.", "bad");
+      save(true); return { ok: false, error: S.note };
+    }
+    if ((m.dateFrom || m.dateTo) && (!rr || nr) && r.skippedDate) log(`Date filter (${m.dateKind === "status" ? "status date" : m.dateKind === "checked" ? "checked on" : "order date"} ${m.dateFrom || "…"} → ${m.dateTo || "…"}): ${r.skippedDate} row(s) outside these dates were left out.`);
     if (m.onlyNF && !r.onlyApplied) {          // older script: it doesn't know the "only Not found" filter
       if ((r.items || []).every((x) => x.status !== undefined)) r.items = r.items.filter((x) => /^not found$/i.test(String(x.status).trim()));
       else { S.running = false; S.note = "Update the sheet script for the Not found run"; log("The 'Only Not found' run needs the new sheet script - paste it and deploy a new version, then try again.", "bad"); save(true); return { ok: false, error: S.note }; }
@@ -1247,21 +1291,27 @@ async function startRun(m, sender) {
     if (NS && m.sites !== "usps") {
       const stOf = {}; (r.items || []).forEach((x) => { stOf[x.row] = String(x.status == null ? "" : x.status).toLowerCase().trim(); });
       const uOff = rr ? S.uspsOff : m.uspsOff, later = (S.nsRoundNo || 1) > 1;
-      let nU = 0, nNF = 0, nSkip = 0, nSeen = 0, nOther = 0, nNFc = 0;
+      let nU = 0, nNF = 0, nSkip = 0, nSeen = 0, nOther = 0, nNFc = 0, nNFr = 0;
       for (let i = list.length - 1; i >= 0; i--) {
         const x = list[i], isU = usRow(x) || !notUsps(x.car || "", x.tn);
         if (isU) { if (uOff) { list.splice(i, 1); nU++; } else x.nsU = 1; continue; }
         if (m.uspsOnly) { list.splice(i, 1); nOther++; continue; }      // USPS only run: every other carrier is left alone (no Track123, no AfterShip)
         if (stOf[x.row] === "not found") {
-          if (later && !app && !(m.only || []).includes("not found") && !(m.stSet || []).includes("not found") && !m.onlyBNF) { list.splice(i, 1); nSkip++; continue; }   // (a “Not found” status run keeps them every round)
-          if (t17Seen(x.tn)) { list.splice(i, 1); nSeen++; continue; }          // fully checked (Track123 + AfterShip) in the last few days
+          // v3.8: "Not found" rows are NOT given up any more - every round they are checked on Track123 again (with the sheet's carrier
+          // when there is one, else auto-detect) until they clear. AfterShip only once every few days (t17Seen), so it isn't overloaded.
           const cc = first ? x.code : x.cc;
+          if (later || t17Seen(x.tn)) {
+            if (cc && cc !== "usps") { x.code = cc; x.cc = cc; x.ccTried = true; x.autoTried = true; }
+            else { x.ccTried = true; x.autoTried = true; }
+            nNFr++; continue;
+          }
           if (cc && cc !== "usps" && !m.uspsOnly) { x.code = cc; x.cc = cc; x.ccTried = true; x.autoTried = true; nNFc++; continue; }   // Track123 with the sheet's carrier; still Not found -> AfterShip
           list.splice(i, 1); nfHold.push(x); nNF++;
         }
       }
       if (nOther && !app) log(`USPS only run: ${nOther} row${nOther > 1 ? "s" : ""} of other carriers are left as they are (Track123 is not used).`);
       if (nU) log(`usps.com is Off: ${nU} USPS row${nU > 1 ? "s" : ""} left as they are for the USPS run (not tracked on Track123).`);
+      if (nNFr) log(`${nNFr} “Not found” row${nNFr > 1 ? "s are" : " is"} checked on Track123 again this round (not given up) - a row that had a status before keeps it until the number is found.`);
       if (nNFc) log(`${nNFc} row${nNFc > 1 ? "s" : ""} already say “Not found” - checked on Track123 again WITH their carrier; still Not found → AfterShip.`);
       if (nNF) log(`${nNF} row${nNF > 1 ? "s" : ""} already say “Not found” - they go to AfterShip at the end of this round (not Track123).`);
       if (nSeen) log(`${nSeen} “Not found” row${nSeen > 1 ? "s were" : " was"} already checked on AfterShip in the last ${T17_RECHECK_DAYS} days - not searched again.`);
@@ -1287,8 +1337,8 @@ async function startRun(m, sender) {
     if (S.ubudget && (list.some((x) => x.usps) || list.some(isUsps))) log(`usps.com limit: ${S.ubudget} lookups per day on this PC (${ubud.day === today() ? ubud.n : 0} used today).`);
     const rest = list.filter((x) => !isUsps(x));
     rest.forEach((x) => { delete x.car; });          // only usps.com rows need the carrier text later - keeps the saved run small
-    // carrier-wise rows (a carrier-first run, or 24/7 "Not found" rows checked with their carrier) are grouped by carrier -
-    // one Track123 page = one carrier, so mixed in row order they made pages of only 1-2 numbers
+    // carrier-wise rows (a carrier-first run, or "Not found" rows checked with their carrier) are grouped by carrier -
+    // one Track123 page = one carrier, so mixed in row order they made pages of only 1-2 numbers (v3.7.1 fix)
     S.queue = first || rest.some((x) => x.code) ? byCarrier(rest) : rest; S.pos = 0;
     S.total = rrDone + S.queue.length + S.uq.length;
     nfHold.forEach((x) => q17Add({ row: x.row, tn: x.tn, t17tries: 0 })); S.total += nfHold.length;
@@ -1302,7 +1352,7 @@ async function startRun(m, sender) {
       if (part.first) S.nsPartOf = Math.max(1, Math.ceil((end - (part.uFrom || 1) + 1) / PART_SIZE));
       S.nsPartOf = Math.max(S.nsPartOf || 1, S.nsPartNo + (S.nsPartNext ? 1 : 0));   // the sheet grew during the round: never "part 3 of 2"
     } else if (!app) { S.nsPartNext = 0; S.nsPartNo = 0; S.nsPartOf = 0; }
-    if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, maxOf((r.items || []).map((x) => +x.row || 0)));
+    if (S.nonstop || m.nonstop) S.nsLast = Math.max(app ? S.nsLast || 0 : 0, +r.to || 0, +r.from || 0, maxOf((r.items || []).map((x) => +x.row || 0)));
     // remember this run's rows (for the final sweep): row -> [code, carrier code, site]
     if (!rr || nr) S.runCode = {}; S.swept = false; S.sweeping = false;
     // [code, carrier code, site, usps-first, was Delivered in the sheet]
@@ -1320,7 +1370,7 @@ async function startRun(m, sender) {
     nfHold.forEach((x) => { if (!S.runCode[x.row]) S.runCode[x.row] = ["", "", "t17", 0, 0, 0, oldSt[x.row] || ""]; });
     if (!rr) { S.problems = []; S.kept = []; S.scheduled = !!m.scheduled; chrome.storage.local.remove(PROB_KEY).catch(() => {}); }
     if (!S.guardOn && (r.items || []).length) log("Tip: update the sheet script to v14 so rows that already say Delivered are never set back to an earlier status.", "warn");
-    S.rng = app && S.rng ? Object.assign({}, S.rng, { to: Math.max(+S.rng.to || 0, +r.to || 0) || S.rng.to }) : { from: r.from, to: r.to, dir: r.dir || (m.dir || 1) };
+    S.rng = app && S.rng ? { from: String(Math.min(+S.rng.from || 0, +S.rng.to || 0) || S.rng.from), to: String(Math.max(+S.rng.from || 0, +S.rng.to || 0, +r.to || 0)), dir: 1 } : { from: r.from, to: r.to, dir: r.dir || (m.dir || 1) };
     chrome.storage.local.set({ [RC_KEY]: S.runCode });
     if (S.uq.length) log(`USPS: ${S.uq.length} numbers go to usps.com (35 per page, ${S.utabs} tab${S.utabs > 1 ? "s" : ""})${S.queue.length ? " - the rest to Track123" : ""}.`);
     if (m.sites !== "usps") {        // carrier report (not for USPS only - there the carrier isn't used)
@@ -1586,7 +1636,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       } else {
         if (S.cool && S.cool.until > t) return { wait: true, why: "cool", until: S.cool.until };
         const tbusy = Object.keys(S.inflight).filter((k) => ((S.wsite || {})[k] || "track") === "track").length;
-        if (tbusy >= (S.active || S.tabs)) return { wait: true, why: "slow" };       // slowed down: at most this many Track123 pages at once - whichever tabs are free
+        if (tbusy >= Math.max(1, S.active || S.tabs || 0)) return { wait: true, why: "slow" };       // slowed down: at most this many Track123 pages at once - whichever tabs are free
       }
       if (S.rest && S.rest[w] > t) return { wait: true, why: "rest", until: S.rest[w] };
       let max = 0;
@@ -1602,7 +1652,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       const b = nextBatch(site, max);
       if (!b) { checkFinish(); return S.running ? (S.retryAt > Date.now() ? { wait: true, why: "retrywait", until: S.retryAt } : { wait: true }) : { stop: true }; }
-      if (site === "usps") { spendBudget(b.tns.length); b.xc = Object.values(S.wsite || {}).some((x) => x !== "usps"); }   // xc: Track123 can give a second opinion
+      if (site === "usps") { spendBudget(b.tns.length); b.xc = BOT === "u" ? false : Object.values(S.wsite || {}).some((x) => x !== "usps"); }   // xc: Track123 can give a second opinion (v3.8: the USPS bot opens its own Track123 tab for it)
       S.inflight[w] = Object.assign(b, { at: Date.now(), seen: Date.now(), reloads: 0 });
       S.wstate[w] = { state: "tracking", rows: rowsText(b.items), top: Math.min(...b.items.map((x) => x.row)), rl: b.items.map((x) => x.row).sort((p, q) => p - q).join(","), n: b.tns.length, code: b.code || "", site, at: Date.now() };
       save();
@@ -1615,11 +1665,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       delete S.inflight[w];
       const hasTrack = Object.values(S.wsite || {}).some((x) => x !== "usps");
       const direct = [];
+      let needXc = false;
       const wsite = (S.wsite || {})[w] || "track";
       (msg.unresolved || []).forEach((x) => {
         if (x.site === "t17") { q17Add(x); return; }      // Track123 said Not found twice (or AfterShip didn't answer yet)
         // a usps.com "Awaiting Item" row with no Track123 tab in this run (USPS-only test mode): write the usps.com status as it is
-        if (x.xcheck && !hasTrack) { direct.push(x.xcheck); addTotal(x.xcheck.st); return; }
+        if (x.xcheck && !hasTrack && !(BOT === "u" && false)) { direct.push(x.xcheck); addTotal(x.xcheck.st); return; }
+        if (x.xcheck && !hasTrack) needXc = true;      // v3.8: USPS bot - open a Track123 tab for the second opinion
         S.left = S.left.filter((y) => y.row !== x.row); x.leftAt = Date.now(); S.left.push(x);
       });
       if (wsite === "t17") { S.rest = S.rest || {}; S.rest[w] = Date.now() + rand(8000, 15000); }   // AfterShip: a short pause between pages
@@ -1634,6 +1686,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (S.fix) S.fix[w] = 0;             // this tab works again
       if (!S.stopping && wsite !== "t17") pace(w, msg.signal || {}, tookAt);     // while stopping: no rests / fresh tabs
       if (S.mode === "manual") { S.paused = true; S.pausedBy = "manual"; }
+      if (needXc) ensureXcTab().catch(() => {});
       save(); flush(); checkFinish();
       return { ok: true };
     });

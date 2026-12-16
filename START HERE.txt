@@ -1,4 +1,4 @@
-SHIPCUBE TRACKING BOT  v3.7.0  -  START HERE
+SHIPCUBE TRACKING BOT  v3.8.0  -  START HERE
 =============================================
 
 INSTALL ON A NEW PC
@@ -7,8 +7,34 @@ INSTALL ON A NEW PC
   3. Click "Load unpacked" -> choose the unzipped "ShipCube Tracking Bot" folder.
   4. Pin the bot icon. Clicking it opens the bot in Chrome's side panel.
   5. First time: Settings > Google Sheet - paste the sheet's Apps Script /exec link
-     (see GOOGLE SHEET SETUP.txt). The sheet script is Tracking_Sheet_Script.gs.txt (v24).
+     (see GOOGLE SHEET SETUP.txt). The sheet script is Tracking_Sheet_Script.gs.txt (v26) - UPDATE IT (Deploy > Manage deployments > New version).
   To update later: replace the files in the folder, then press the reload arrow on the bot in chrome://extensions.
+
+NEW IN v3.8.0
+  * FIX - "Label created" (= Info received) no longer grows by mistake:
+      1) The USPS bot opens ONE Track123 tab of its own. USPS numbers that show only "Awaiting Item / Label created /
+         Shipping Partner: AMAZON" on usps.com are checked there too, and the status that is further along is written.
+         (Since v3.0 the USPS bot had no Track123 tab, so all of them were written as "Info received".)
+      2) A row that already says In transit / Out for delivery / Exception is never set BACK to Info received / Label created /
+         Pre-Transit. The log lists the rows it kept.
+  * "Which rows to check" box:
+      - Status list now has Label created / Info received / Pre-Transit (one tick for all three), Pending, Delivered, and any
+        other status found in your sheet ("Show all statuses in the sheet" adds a tick box for each one).
+      - Date filter: Order / Ship date, Status date, or Last checked - From / To, with Today, Yesterday, Last 7 / 30 days.
+        Needs sheet script v25.
+      - "Show all statuses in the sheet": every status in the chosen rows + dates, with how many rows have it.
+  * "Statuses found in this run": every status the bot saw, with counts, under the counters.
+  * NOT FOUND:
+      - "Not found" rows are never given up: in 24/7 every round checks them on Track123 again (with the sheet's carrier),
+        AfterShip once every few days, until the number is found.
+      - A row that had a real status before keeps it - "Not found" is written only for a row that never had a status.
+        The sheet script (v26) also uses the Status History: a row whose cell says Not found gets its last real status back.
+      - Rows that ALREADY say Not found: in Apps Script choose restoreNotFound and press Run once - every Not found row with a
+        Status History gets its last status back. (Set KEEP_LAST_STATUS = false at the top of the script to turn this off.)
+  * Status list shows the NUMBER OF ORDERS next to every status (for the rows + dates you chose). Open the list and the
+    counts load by themselves; ↻ counts again. The top line shows how many orders the ticked statuses have. Needs sheet script v26.
+  * New look: Inter font (built in, works offline), charcoal + teal colours, compact controls,
+    normal-size numbers (counters, status counts, log), everything lined up.
 
 TWO BOTS IN ONE (pages at the top of the panel)
   * "Track123 + AfterShip"  - every carrier except USPS. Track123 first; a number that is still

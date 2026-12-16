@@ -1,6 +1,10 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v24)
- * LAST UPDATED: 2026-12-11 19:00 IST (v24 - the 28-day clean-up deletes ONLY Delivered rows older than 28 days; v23 - the Status History is written only when the bot asks for it (24/7 mode); v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
+ * ShipCube Tracking Bot -> Google Sheet   (v26)
+ * LAST UPDATED: 2026-12-15 IST (v26 - NOT FOUND -> LAST STATUS: when a check says "Not found" but the row had a real status
+ *   before (in the Status cell or in the Status History), that last status stays - "Not found" is written only when the row never had one.
+ *   restoreNotFound() fixes rows that already say Not found. v25 - DATE FILTER: the bot can check only rows whose Order Date / Status Date / Checked On
+ *   is between two dates; new action 'statuses' counts every status in the chosen rows for the bot's status list)
+ * (v24 - the 28-day clean-up deletes ONLY Delivered rows older than 28 days; v23 - the Status History is written only when the bot asks for it (24/7 mode); v22 - the Status History compares with the last status in the history, so the same status is never logged twice in a row; v21 - a row that keeps its old status because the check said "Not found" still gets its Status Date; v20 - 'list' also sends the Status Date, for the bot's "USPS · no date" run; v19 Status History + 28-day trim)
  *
  * NEW IN v19
  *   1) "Status History" column (added by itself): every time a row's status CHANGES one line is added, e.g.
@@ -38,6 +42,7 @@
  *   The bot's Settings can also force a column letter (e.g. F / G) if you ever rename a heading.
  */
 
+const KEEP_LAST_STATUS = true;   // v26: true = a "Not found" never replaces a status the row had before (Status cell or Status History)
 const TOKEN = 'shipcube';   // password - must match "Password" in the bot's Settings > Google Sheet
 const SHEET_NAME = '';      // tab to use; leave '' for the FIRST tab (the bot can also send a tab name)
 
@@ -158,6 +163,7 @@ function doPost(e) {
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (data.action === 'next' || data.action === 'list') return reply_(next_(sh, map, firstRow, lastRow, data));
+    if (data.action === 'statuses') return reply_(statuses_(sh, map, firstRow, lastRow, data));   // v25: every status + how many rows
     if (data.action === 'rows') return reply_(rows_(sh, map, firstRow, lastRow, data));   // v15: every column, for the database
     if (data.action === 'visible') {   // v17: first of the given rows that is not hidden (by the sheet's filter or by hand)
       const want = (data.rows || []).map(Number).filter(function (r) { return r >= 1; }).slice(0, 200);
@@ -210,8 +216,10 @@ function next_(sh, map, firstRow, lastRow, data) {
   const nowMin = freshH > 0 ? minutesOf_(data.now) : null;
   const skip = (data.skip || []).map(function (s) { return String(s).toLowerCase().trim(); }).filter(String);
   const only = (data.only || []).map(function (s) { return String(s).toLowerCase().trim(); }).filter(String);
+  const df = dateFilter_(sh, map, lo, n, data);      // v25: date filter (Order Date / Status Date / Checked On)
+  if (df.error) return { ok: false, error: df.error };
   const items = [], uniq = {}, broken = [], invalid = [];
-  let skipped = 0, nUniq = 0, skippedFresh = 0;
+  let skipped = 0, nUniq = 0, skippedFresh = 0, skippedDate = 0;
   let nextRow = to + dir, remaining = 0, full = false;
   for (let r = cursor; dir > 0 ? r <= to : r >= to; r += dir) {
     const i = r - lo;
@@ -222,6 +230,7 @@ function next_(sh, map, firstRow, lastRow, data) {
     if (skip.indexOf(String(sts[i][0]).toLowerCase().trim()) !== -1) { if (!full) skipped++; continue; }
     if (only.length && only.indexOf(String(sts[i][0]).toLowerCase().trim()) === -1) continue;    // "Not found run": only these statuses
     if (data.onlyBlank && String(sts[i][0]).trim() !== '') continue;                  // "Blank run": only rows with an empty Status
+    if (df.vals && !df.ok(i)) { if (!full) skippedDate++; continue; }                 // v25: outside the chosen dates
     if (chk && nowMin !== null) {
       const c = chk[i][0];
       const m = minutesOf_(c instanceof Date ? Utilities.formatDate(c, tz, 'yyyy-MM-dd HH:mm') : c);
@@ -234,7 +243,7 @@ function next_(sh, map, firstRow, lastRow, data) {
     // v14: 'list' also sends the current Status, so the bot never sets a Delivered row back to an earlier status
     items.push(data.action === 'list' ? { row: r, tn: tn, carrier: cars ? String(cars[i][0]).trim() : '', status: String(sts[i][0]) } : { row: r, tn: tn, status: String(sts[i][0]) });
   }
-  return Object.assign(base, { items: items, nextRow: nextRow, remaining: remaining, broken: broken, invalid: invalid, skipped: skipped, skippedFresh: skippedFresh, freshApplied: freshH > 0, freshNoColumn: freshH > 0 && !map.cols.checked, onlyApplied: true, blankApplied: true, done: !items.length });
+  return Object.assign(base, { items: items, nextRow: nextRow, remaining: remaining, broken: broken, invalid: invalid, skipped: skipped, skippedFresh: skippedFresh, freshApplied: freshH > 0, freshNoColumn: freshH > 0 && !map.cols.checked, onlyApplied: true, blankApplied: true, dateApplied: true, skippedDate: skippedDate, done: !items.length });
 }
 
 /** Write statuses. Each item: { row, tn, status, t123, delivered, last, checked } */
@@ -332,6 +341,29 @@ function update_(sh, map, firstRow, lastRow, data) {
       written++;
     });
   });
+  // v26: NOT FOUND -> LAST STATUS. A row the check now calls "Not found" keeps its last real status (the Status cell,
+  // or the last line of the Status History that isn't Not found). Only a row that never had a status gets "Not found".
+  let keptLast = 0;
+  if (KEEP_LAST_STATUS && cellsOf.status) {
+    try {
+      const nf = Object.keys(cellsOf.status).map(Number).filter(function (r) { return /^not found$/i.test(String(cellsOf.status[r])); }).sort(function (a, b) { return a - b; });
+      const chunks = [];
+      nf.forEach(function (r) { const c = chunks[chunks.length - 1]; if (c && r - c[1] <= 500) c[1] = r; else chunks.push([r, r]); });
+      chunks.forEach(function (c) {
+        const n = c[1] - c[0] + 1;
+        const sv = sh.getRange(c[0], map.cols.status, n, 1).getDisplayValues();
+        const hv = map.cols.history ? sh.getRange(c[0], map.cols.history, n, 1).getDisplayValues() : null;
+        for (let i = 0; i < n; i++) {
+          const r = c[0] + i;
+          if (!/^not found$/i.test(String(cellsOf.status[r] || ''))) continue;
+          const last = lastRealStatus_(sv[i][0], hv ? hv[i][0] : '');
+          if (!last) continue;
+          cellsOf.status[r] = last; keptLast++;
+          if (map.cols.t123) (cellsOf.t123 = cellsOf.t123 || {})[r] = 'Not found on the last check - last known status kept';
+        }
+      });
+    } catch (e) { /* never stop the write */ }
+  }
   // v19: STATUS HISTORY - one line per CHANGE (old status read BEFORE the new one is pasted below)
   if (wantHist && hist.length && map.cols.history) {
     try {
@@ -396,7 +428,91 @@ function update_(sh, map, firstRow, lastRow, data) {
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { ok: true, written: written, moved: moved, missing: missing, v: 24 };
+  return { keptLast: keptLast, ok: true, written: written, moved: moved, missing: missing, v: 26 };
+}
+
+// v25: DATE FILTER. data.dateFrom / data.dateTo = 'yyyy-MM-dd' (either may be empty), data.dateKind = 'order' | 'status' | 'checked'
+function dateFilter_(sh, map, lo, n, data) {
+  const f = String(data.dateFrom || '').slice(0, 10), t = String(data.dateTo || '').slice(0, 10);
+  if (!f && !t) return { vals: null };
+  const kind = data.dateKind === 'status' ? 'date' : data.dateKind === 'checked' ? 'checked' : 'orderDate';
+  const col = map.cols[kind];
+  if (!col) return { error: 'Date filter: no ' + (kind === 'date' ? '"Date" (status date) column right of Status' : kind === 'checked' ? '"Checked On" column' : '"Order Date" / "Ship Date" column') + ' found in this tab.' };
+  const tz = sh.getParent().getSpreadsheetTimeZone();
+  const vals = sh.getRange(lo, col, n, 1).getValues();
+  return { vals: vals, ok: function (i) { const k = dayKey_(vals[i][0], tz); return !!k && (!f || k >= f) && (!t || k <= t); } };
+}
+// any date cell -> 'yyyy-MM-dd' ('' if it isn't a date). Text like 12/10/2026 is read as month/day (US), 25/10/2026 as day/month.
+function dayKey_(v, tz) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? '' : Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  let m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+  if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/);
+  if (m) {
+    let a = +m[1], b = +m[2], y = +m[3]; if (y < 100) y += 2000;
+    const mon = a > 12 ? b : a, day = a > 12 ? a : b;
+    if (mon < 1 || mon > 12 || day < 1 || day > 31) return '';
+    return y + '-' + ('0' + mon).slice(-2) + '-' + ('0' + day).slice(-2);
+  }
+  const d = parseOrderDate_(s);
+  return d ? Utilities.formatDate(d, tz, 'yyyy-MM-dd') : '';
+}
+// v25: how many rows have each status (in the From / To rows and dates the bot sends). '' = blank Status.
+function statuses_(sh, map, firstRow, lastRow, data) {
+  const f0 = +data.from || 0, t0 = +data.to || 0;
+  const lo = Math.max(firstRow, Math.min(f0 || firstRow, t0 || lastRow)), hi = Math.min(lastRow, Math.max(f0 || firstRow, t0 || lastRow));
+  if (hi < lo) return { ok: true, counts: {}, rows: 0 };
+  const n = hi - lo + 1;
+  const tns = sh.getRange(lo, map.cols.tracking, n, 1).getDisplayValues();
+  const sts = sh.getRange(lo, map.cols.status, n, 1).getDisplayValues();
+  const df = dateFilter_(sh, map, lo, n, data);
+  if (df.error) return { ok: false, error: df.error };
+  const counts = {}; let rows = 0;
+  for (let i = 0; i < n; i++) {
+    if (!cleanTn_(tns[i][0])) continue;
+    if (df.vals && !df.ok(i)) continue;
+    const st = String(sts[i][0]).trim();
+    counts[st] = (counts[st] || 0) + 1; rows++;
+  }
+  return { ok: true, counts: counts, rows: rows, from: lo, to: hi, dateApplied: !!df.vals };
+}
+
+// v26: the last real status of a row: the Status cell if it isn't blank / Not found, else the last Status History line that isn't Not found
+function lastRealStatus_(cell, hist) {
+  const c = String(cell == null ? '' : cell).trim();
+  if (c && !/^not found$/i.test(c) && !/^change tracking number$/i.test(c)) return c;
+  const lines = String(hist == null ? '' : hist).split('\n').reverse();
+  for (let k = 0; k < lines.length; k++) {
+    const m = lines[k].trim().match(/^(.*?) - (?:\d{2}\/\d{2}\/\d{2} \d{2}:\d{2}|earlier)$/);
+    const st = m ? m[1].trim() : '';
+    if (st && !/^not found$/i.test(st)) return st;
+  }
+  return '';
+}
+// v26: run ONCE from the Apps Script editor (Run > restoreNotFound): every row that says "Not found" but has a real status in its
+// Status History gets that last status back. Works on the first tab (or SHEET_NAME). Rows with no history stay Not found.
+function restoreNotFound() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = SHEET_NAME ? ss.getSheetByName(SHEET_NAME) : ss.getSheets()[0];
+  const map = findColumns_(sh, {});
+  if (!map.cols.history) { console.log('No "Status History" column - nothing to restore from.'); return { ok: false, error: 'no history column' }; }
+  const first = map.headerRow + 1, last = sh.getLastRow();
+  if (last < first) return { ok: true, restored: 0 };
+  const n = last - first + 1;
+  const st = sh.getRange(first, map.cols.status, n, 1).getDisplayValues();
+  const hv = sh.getRange(first, map.cols.history, n, 1).getDisplayValues();
+  let restored = 0;
+  const out = st.map(function (x, i) {
+    if (!/^not found$/i.test(String(x[0]).trim())) return [x[0]];
+    const l = lastRealStatus_('', hv[i][0]);
+    if (!l) return [x[0]];
+    restored++; return [l];
+  });
+  if (restored) sh.getRange(first, map.cols.status, n, 1).setValues(out);
+  console.log('Restored ' + restored + ' row(s) from Not found to their last status.');
+  return { ok: true, restored: restored };
 }
 
 // "2026-10-21 15:34" -> minutes (null if it isn't a date)
