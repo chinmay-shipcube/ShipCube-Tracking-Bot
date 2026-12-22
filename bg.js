@@ -116,7 +116,9 @@ function guard0(writes) {
     if (c && c[5] && /^not found$/i.test(String(w.st || w.status || ""))) { S.keptNF = (S.keptNF || 0) + 1; return { row: w.row, tn: w.tn, dateOnly: true, date: w.date, checked: w.checked }; }
     // v3.8 FIX: a row that was already In transit / Out for delivery / Exception … is never set BACK to Info received / Label created / Pre-Transit
     // (a usps.com "Awaiting Item" page or a wrong auto-detected carrier used to do that - the main reason "label created" kept growing)
-    if (c && !w.del && stRank(w.st || w.status) === 2 && stRank(c[6]) >= 3 && stRank(c[6]) <= 4) {
+    // 4.0.3: a row that already reached "Awaiting status" (it left us) is never set back to Info received / Label created either
+    const backFromAwaiting = c && /^awaiting (status|processing)$/.test(c[6] || "") && /^(info received|label.?created|pre.?transit|pre.?shipment)$/i.test(String(w.st || w.status || "").trim());
+    if (backFromAwaiting || (c && !w.del && stRank(w.st || w.status) === 2 && stRank(c[6]) >= 3 && stRank(c[6]) <= 4)) {
       S.keptBack = (S.keptBack || 0) + 1; if ((S.keptBackRows = S.keptBackRows || []).length < 50) S.keptBackRows.push(w.row);
       return { row: w.row, tn: w.tn, dateOnly: true, checked: w.checked };
     }
@@ -601,7 +603,7 @@ function checkFinish() {
   }
   S.gaveUp = S.left;
   if (S.left.length) log(`Still no status after all tries (left unchanged): sheet rows ${S.left.slice(0, 15).map((x) => x.row).join(", ")}${S.left.length > 15 ? "…" : ""}`, "warn");
-  if (S.keptBack) { log(`Kept the old status on ${S.keptBack} row(s) that were already further along (In transit, Out for delivery…) but now showed only “Info received / Label created”: rows ${(S.keptBackRows || []).slice(0, 15).join(", ")}${S.keptBack > 15 ? "…" : ""}`, "warn"); S.keptBack = 0; S.keptBackRows = []; }
+  if (S.keptBack) { log(`Kept the old status on ${S.keptBack} row(s) that were already further along (Awaiting status, In transit, Out for delivery…) but now showed only “Info received / Label created”: rows ${(S.keptBackRows || []).slice(0, 15).join(", ")}${S.keptBack > 15 ? "…" : ""}`, "warn"); S.keptBack = 0; S.keptBackRows = []; }
   if (S.keptNF) { log(`Kept the old status on ${S.keptNF} row(s) where the check now said “Not found” (a row that already had a status is never set back to Not found).`, "warn"); S.keptNF = 0; }
   if (S.kept && S.kept.length) log(`Kept “Delivered” on ${S.kept.length} row(s) where the check now showed an earlier status: rows ${S.kept.slice(0, 15).join(", ")}${S.kept.length > 15 ? "…" : ""}`, "warn");
   const probs = S.problems || [];
