@@ -631,8 +631,8 @@ function checkFinish() {
   const T = S.totals, perMin = Math.round(T.checked / secs * 60);
   S.doneText = `Did ${T.checked} in ${dur} (${perMin}/min)`;
   if (!nsKeep()) notify(S.scheduled ? "Scheduled tracking run finished" : "ShipCube Tracking Bot - run finished",
-    `${S.sheetName ? S.sheetName + " · " : ""}Did ${T.checked} in ${dur} · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found ${S.nonstop ? ` · ${T.changed || 0} changed` : ""}${probs.length ? ` · ${probs.length} problem shipment(s)` : ""}${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}`);
-  log(`✓ Finished - did ${T.checked} tracking numbers in ${dur} (${perMin} per minute) · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found ${S.nonstop ? ` · ${T.changed || 0} status changed` : ""}${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}${S.othersDid ? ` · ${S.othersDid} already done by another PC` : ""}.`, "ok");
+    `${S.sheetName ? S.sheetName + " · " : ""}Did ${T.checked} in ${dur} · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found · ${T.changed || 0} changed${probs.length ? ` · ${probs.length} problem shipment(s)` : ""}${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}`);
+  log(`✓ Finished - did ${T.checked} tracking numbers in ${dur} (${perMin} per minute) · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found · ${T.changed || 0} status changed${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}${S.othersDid ? ` · ${S.othersDid} already done by another PC` : ""}.`, "ok");
   if (nsKeep() && !S.stopping) {        // 24/7: the tabs stay open, the next round starts by itself
     S.nsBetween = true; S.finishing = false; S.nsEndChecked = 0; S.nsBetweenAt = Date.now(); S.nsNextAt = Date.now() + Math.max(0, +S.nsBreak || 0) * 60000;   // the break you chose (0 = next round straight away)
     if (!(+S.nsBreak > 0)) setTimeout(() => { nsTick().catch(() => {}); }, 1000);   // no break: do not wait for the 30 s alarm - new rows are checked and the next round starts at once

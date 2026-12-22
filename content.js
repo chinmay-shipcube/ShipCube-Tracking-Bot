@@ -1025,7 +1025,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       if (ub && ub.parentElement) ub.parentElement.style.display = cfg.nonstop || BOTID !== "u" ? "none" : ""; void uo; }
     $('[data-a="pcsel"]').value = cfg.pcSplit || "1/1"; $('[data-a="pcsel"]').disabled = run;
     if (document.activeElement !== $('[data-a="nsbreak"]')) $('[data-a="nsbreak"]').value = String(+cfg.nsBreak > 0 ? cfg.nsBreak : 5);
-    { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = cfg.nonstop ? "" : "none"; sc.parentElement.style.gridTemplateColumns = cfg.nonstop ? "repeat(5,1fr)" : "repeat(4,1fr)"; }   // "changed" is a 24/7 counter
+    { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = ""; sc.parentElement.style.gridTemplateColumns = "repeat(5,1fr)"; }   // 4.0.5: "Changed" shows in Normal and 24/7
     { const sel = stSel(); panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = sel.includes(x.dataset.st); x.disabled = run; }); $('[data-a="nstclr"]').disabled = run;
       const n = stNames(); $('[data-a="nsts"]').textContent = n.length ? (n.length > 2 ? `${n.length} statuses chosen` : n.join(", ")) : "All statuses (except Delivered)"; }
     { const cs = carSel(), al = panel.querySelector("[data-carall]"), n = carNames(); panel.querySelectorAll("[data-car]").forEach((x) => { x.checked = cs.includes(x.dataset.car); x.disabled = run; });
