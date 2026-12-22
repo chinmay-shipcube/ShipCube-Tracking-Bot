@@ -1,6 +1,7 @@
 /**
- * ShipCube Tracking Bot -> Google Sheet   (v26)
- * LAST UPDATED: 2026-12-15 IST (v26 - NOT FOUND -> LAST STATUS: when a check says "Not found" but the row had a real status
+ * ShipCube Tracking Bot -> Google Sheet   (v28)
+ * LAST UPDATED: 2026-12-22 IST (v28 - quicker writes, and the Status History gets its line even when a write was cut off and sent again;
+ *   v27 - a row that keeps its real status never turns red, cleanBotRed() clears the old red cells once; v26 - NOT FOUND -> LAST STATUS: when a check says "Not found" but the row had a real status
  *   before (in the Status cell or in the Status History), that last status stays - "Not found" is written only when the row never had one.
  *   restoreNotFound() fixes rows that already say Not found. v25 - DATE FILTER: the bot can check only rows whose Order Date / Status Date / Checked On
  *   is between two dates; new action 'statuses' counts every status in the chosen rows for the bot's status list)
@@ -42,7 +43,7 @@
  *   The bot's Settings can also force a column letter (e.g. F / G) if you ever rename a heading.
  */
 
-const SCRIPT_VERSION = 27;   // the bot shows this number in its panel and warns when it is older than the bot needs
+const SCRIPT_VERSION = 28;   // the bot shows this number in its panel and warns when it is older than the bot needs
 const KEEP_LAST_STATUS = true;   // v26: true = a "Not found" never replaces a status the row had before (Status cell or Status History)
 const TOKEN = 'shipcube';   // password - must match "Password" in the bot's Settings > Google Sheet
 const SHEET_NAME = '';      // tab to use; leave '' for the FIRST tab (the bot can also send a tab name)
@@ -291,6 +292,13 @@ function rows_(sh, map, firstRow, lastRow, data) {
   return { ok: true, headers: heads, rows: out };
 }
 
+// v28: row numbers -> blocks [first, last]; far-apart rows get their own block, so a write never reads the 100,000s of rows in between
+function blocks_(rows) {
+  const out = [];
+  rows.slice().sort(function (a, b) { return a - b; }).forEach(function (r) { const c = out[out.length - 1]; if (c && r - c[1] <= 1500) c[1] = r; else out.push([r, r]); });
+  return out;
+}
+
 function update_(sh, map, firstRow, lastRow, data) {
   const items = data.items || [];
   if (items.some(function (it) { return it.date; })) ensureDateColumn_(sh, map);
@@ -314,7 +322,15 @@ function update_(sh, map, firstRow, lastRow, data) {
     });
   };
   const want = items.map(function (it) { return +it.row; }).filter(function (r) { return r >= firstRow && r <= lastRow; });
-  if (want.length) readRows_(Math.min.apply(null, want), Math.max.apply(null, want));
+  if (want.length) {
+    const ix = {}, tr = {};
+    blocks_(want).forEach(function (c) {
+      readRows_(c[0], c[1]);
+      Object.keys(index).forEach(function (k) { ix[k] = (ix[k] || []).concat(index[k]); });
+      Object.keys(tnOfRow).forEach(function (r) { tr[r] = tnOfRow[r]; });
+    });
+    index = ix; tnOfRow = tr;
+  }
   const allHere = items.every(function (it) { return !it.tn || !it.status || (it.row && tnOfRow[it.row] === String(it.tn).toUpperCase()); });
   if (!allHere && lastRow >= firstRow) readRows_(firstRow, lastRow);     // someone inserted/sorted rows: look everywhere
   const cellsOf = {};   // field -> { row: value }
@@ -337,7 +353,7 @@ function update_(sh, map, firstRow, lastRow, data) {
       put(r, 'checked', it.checked);
       put(r, 'date', it.date);
       if (it.dateOnly) { written++; return; }
-      hist.push({ r: r, st: String(it.status) });
+      hist.push({ r: r, st: String(it.status), old: String(it.old || '').trim() });
       if (it.red) reds[r] = 1; else { plain[r] = 1; delete reds[r]; }
       written++;
     });
@@ -367,12 +383,13 @@ function update_(sh, map, firstRow, lastRow, data) {
     } catch (e) { /* never stop the write */ }
   }
   // v19: STATUS HISTORY - one line per CHANGE (old status read BEFORE the new one is pasted below)
+  let histN = 0, histErr = '';
   if (wantHist && hist.length && map.cols.history) {
     try {
       const tz = sh.getParent().getSpreadsheetTimeZone();
       const stamp = Utilities.formatDate(new Date(), tz, 'dd/MM/yy HH:mm');
-      const newSt = {};
-      hist.forEach(function (h) { newSt[h.r] = h.st; });
+      const newSt = {}, botOld = {};
+      hist.forEach(function (h) { newSt[h.r] = h.st; botOld[h.r] = h.old; });
       const hr = Object.keys(newSt).map(Number).sort(function (a, b) { return a - b; });
       const chunks = [];   // read only near the touched rows (gaps over 500 rows are skipped)
       hr.forEach(function (r) { const c = chunks[chunks.length - 1]; if (c && r - c[1] <= 500) c[1] = r; else chunks.push([r, r]); });
@@ -386,7 +403,10 @@ function update_(sh, map, firstRow, lastRow, data) {
       hr.forEach(function (r) {
         const nw = newSt[r];
         if (/^not found$/i.test(nw)) return;
-        const old = oldSt[r] || '';
+        // v28: the bot also sends the status the row had when the run read it. Used when the cell already shows the new status
+        // (a write that was cut off half-way and sent again) - before, that change never got its history line
+        const cellSt = oldSt[r] || '';
+        const old = cellSt.toLowerCase() === nw.toLowerCase() && botOld[r] ? botOld[r] : cellSt;
         let h = oldH[r] || '';
         // v22: compare with the LAST status in the history (not the cell): a "Not found" in between, or a blank, must not make the same status look new
         const lastLine = h ? h.split('\n').pop() : '';
@@ -394,9 +414,9 @@ function update_(sh, map, firstRow, lastRow, data) {
         const lastSt = lm ? lm[1].trim() : '';
         if ((lastSt || old).toLowerCase() === nw.toLowerCase()) return;   // same status again - nothing is added
         if (!h && old && !/^not found$/i.test(old)) h = old + ' - earlier';   // row had a status before the history existed
-        put(r, 'history', (h ? h + '\n' : '') + nw + ' - ' + stamp);
+        put(r, 'history', (h ? h + '\n' : '') + nw + ' - ' + stamp); histN++;
       });
-    } catch (e) { /* the history must never stop a status from being written */ }
+    } catch (e) { histErr = String(e); /* the history must never stop a status from being written */ }
   }
   // Paste in as few calls as possible, per column:
   //   rows next to each other -> one block "paste" (setValues) per run of rows, e.g. 100 rows = 1 call
@@ -424,13 +444,15 @@ function update_(sh, map, firstRow, lastRow, data) {
   for (let k = 0; k < redCells.length; k += 400) sh.getRangeList(redCells.slice(k, k + 400)).setBackground(RED);
   const pl = Object.keys(plain).map(Number).sort(function (a, b) { return a - b; });
   if (pl.length) {
-    const lo = pl[0], hi = pl[pl.length - 1];
-    const bgs = sh.getRange(lo, sc, hi - lo + 1, 1).getBackgrounds();
-    const clear = pl.filter(function (r) { return String(bgs[r - lo][0]).toLowerCase() === RED; }).map(function (r) { return colLetter_(sc) + r; });
+    const isRed = {};
+    blocks_(pl).forEach(function (c) {
+      sh.getRange(c[0], sc, c[1] - c[0] + 1, 1).getBackgrounds().forEach(function (b, i) { if (String(b[0]).toLowerCase() === RED) isRed[c[0] + i] = 1; });
+    });
+    const clear = pl.filter(function (r) { return isRed[r]; }).map(function (r) { return colLetter_(sc) + r; });
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { keptLast: keptLast, ok: true, written: written, moved: moved, missing: missing, v: SCRIPT_VERSION };
+  return { keptLast: keptLast, ok: true, written: written, moved: moved, missing: missing, hist: histN, histErr: histErr, histCol: map.cols.history || 0, v: SCRIPT_VERSION };
 }
 
 // v25: DATE FILTER. data.dateFrom / data.dateTo = 'yyyy-MM-dd' (either may be empty), data.dateKind = 'order' | 'status' | 'checked'

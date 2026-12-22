@@ -32,7 +32,9 @@
     return st;
   };
   const WAIT_S = 90;    // longest wait for Track123 per batch (security-check time not counted); then the rest is retried at the end
-  const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbyG0dzcVvyhZ0dTgKEVz7jS5oCX213Zxnhe9yOgQeQDq2gScNFUodwDVCS6RBAFq1Om/exec";   // shared ShipCube sheet script - used when no link is saved
+  const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbxobS3xyj5rXy_OCo97WDJyVj2gXmUd9PVmgY3cFPzBu6b79_KTMdiJAV0pJA9I0L3qbA/exec";   // shared ShipCube sheet script - used when no link is saved
+  const OLD_LINKS = /\/macros\/s\/(AKfycbyG0dzcVvyhZ0dTgKEVz7jS5oCX213|AKfycby6Orf_rMgTwqXjPt)/;   // 4.0.1: ShipCube's earlier script links -> the new one
+  const newLink = (u) => (OLD_LINKS.test(String(u || "")) ? DEFAULT_URL : u);
   const DEFAULTS = {
     timed: false, tm: { tz: "America/New_York", times: ["08:00", "21:00", ""], maxH: 0 },
     url: DEFAULT_URL, token: "shipcube", tab: "",
@@ -97,7 +99,7 @@
   }
 
   // v3.8.7: which version of the sheet script is deployed (shown at the top of the panel; a warning when it is older than this bot needs)
-  const NEED_SCRIPT = 27;
+  const NEED_SCRIPT = 28;
   let scriptInfo = { at: 0, url: "", v: null };
   function paintScriptBar() {
     const el = panel && $('[data-a="scriptbar"]'); if (!el) return;
@@ -107,7 +109,7 @@
     el.title = "Click to check again"; el.onclick = () => { scriptInfo.v = null; paintScriptBar(); scriptCheck(true).catch(() => {}); };
     if (v >= NEED_SCRIPT) { el.className = "muted"; el.style.cssText = "display:block;margin-bottom:8px;font-size:11.5px;cursor:pointer"; el.innerHTML = `Sheet script <b>v${v}</b> ✓`; return; }
     el.className = "alert"; el.style.cssText = "display:block;margin:0 0 8px;cursor:pointer";
-    el.innerHTML = `⚠ Your sheet script is <b>${v ? "v" + v : "old"}</b> - this bot needs <b>v${NEED_SCRIPT}</b>. Paste the new <i>Tracking_Sheet_Script.gs.txt</i> into Apps Script, then Deploy &gt; Manage deployments &gt; edit &gt; New version &gt; Deploy.`;
+    el.innerHTML = `⚠ Your sheet script is <b>${v ? "v" + v : "old"}</b> - this bot needs <b>v${NEED_SCRIPT}</b>. Paste the new <i>Tracking_Sheet_Script.gs.txt</i> into the script project the bot really uses (link starts with <b>${esc(String(scriptInfo.url || "").replace(/^.*\/s\//, "").slice(0, 14))}…</b>), then there: Deploy &gt; Manage deployments &gt; ✏ &gt; New version &gt; Deploy.`;
   }
   async function scriptCheck(force) {
     if (!panel || SITE !== "side") return;
@@ -178,10 +180,10 @@
     const list = savedSheets();
     if (sel !== "page" && sel !== undefined && sel !== null && sel !== "") {
       const e = list.find((x) => String(x.i) === String(sel));
-      if (e) return { sheetId: e.sheetId, gid: e.gid, sheetName: e.name || "Sheet " + (e.i + 1), url: (e.url || "").trim() };
+      if (e) return { sheetId: e.sheetId, gid: e.gid, sheetName: e.name || "Sheet " + (e.i + 1), url: newLink((e.url || "").trim()) };
     }
     if (onSheet()) { const p = pageSheet(); return { sheetId: p.sheetId, gid: p.gid, sheetName: p.sheetName, url: "", page: true }; }
-    if (list.length) { const e = list[0]; return { sheetId: e.sheetId, gid: e.gid, sheetName: e.name, url: (e.url || "").trim() }; }
+    if (list.length) { const e = list[0]; return { sheetId: e.sheetId, gid: e.gid, sheetName: e.name, url: newLink((e.url || "").trim()) }; }
     return { sheetId: cfg.lastSheetId || "", gid: cfg.lastGid || "", sheetName: cfg.lastSheetName || "the sheet the script is in", url: "" };
   }
   function target() { return chosenSheet(); }
@@ -762,6 +764,7 @@
     $('[data-a="nstclr"]').onclick = async () => { panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = false; }); await stSave(); };
     // v3.8: statuses that are not in the list (found in the sheet, or chosen before) get their own tick box
     const addDynSt = (v, label) => {
+      if (/^delivered/.test(String(v).toLowerCase())) return;       // finished rows are never offered (the bot skips them anyway)
       if ([...panel.querySelectorAll("[data-st]")].some((x) => x.dataset.st.split("|").includes(v) || x.dataset.st === v)) return;
       const l = document.createElement("label"); l.className = "stopt";
       l.innerHTML = `<input type="checkbox" data-st="${esc(v)}"><i class="dot ${stCls(label || v)}"></i><span class="nm">${esc(label || v)}</span><b class="cnt" data-cnt="${esc(v)}">–</b>`;
@@ -903,13 +906,13 @@
   const canCont = () => !!job.canResume && (!job.rangeText || job.rangeText === describeRange());
   // 24/7 rows: From / To (either order), always top → bottom; no To = to the end, and new rows at the bottom are picked up
   // Status-wise run (Normal + 24/7): the ticked statuses. "__blank" = empty Status. Nothing ticked = all statuses.
-  const LBL_ALIASES = "info received|label created|label-created|pre-transit|pre transit|pretransit|pre-shipment|awaiting item|usps awaiting item";
-  const ST_OPTS = [["__blank","Blank (no status yet)"],["not found","Not found"],[LBL_ALIASES,"Label created / Pre-Transit"],["in transit","In transit"],["out for delivery","Out for delivery"],["available for pickup","Available for pickup"],["failed attempt|failed","Failed attempt"],["exception|alert","Exception"],["expired","Expired"],["pending","Pending"],["delivered","Delivered (normally skipped)"]];
+  const LBL_ALIASES = "label created|label-created|pre-transit|pre transit|pretransit|pre-shipment|awaiting item|usps awaiting item";
+  const ST_OPTS = [["__blank","Blank (no status yet)"],["not found","Not found"],["info received","Info received"],["awaiting processing","Awaiting processing"],[LBL_ALIASES,"Label created / Pre-Transit"],["in transit","In transit"],["out for delivery","Out for delivery"],["available for pickup","Available for pickup"],["failed attempt|failed","Failed attempt"],["exception|alert","Exception"],["expired","Expired"],["pending","Pending"]];
   // v3.8: colour of a status (panel chips)
   const stCls = (k) => { const t = String(k || "").toLowerCase();
     return /^delivered/.test(t) ? "g" : /pre.?transit|label|info received|awaiting|pending|pre.?shipment/.test(t) ? "y" : /out for delivery|pickup/.test(t) ? "t"
       : /exception|alert|fail|return|expired/.test(t) ? "r" : /transit/.test(t) ? "b" : /not found|^\(blank\)$|^$/.test(t) ? "n" : "o"; };
-  const ST_MIGR = { "info received": LBL_ALIASES, "exception": "exception|alert" };      // v3.8: old saved choices -> the new list
+  const ST_MIGR = { "exception": "exception|alert" };      // v3.8: old saved choices -> the new list
   const stSel = () => {
     if (Array.isArray(cfg.stSel)) return [...new Set(cfg.stSel.map((v) => ST_MIGR[v] || v))];
     const v = cfg.nsStatus !== undefined && cfg.nsStatus !== null ? cfg.nsStatus : cfg.onlyBNF ? "__bnf" : cfg.onlyNF ? "not found" : cfg.onlyBlank ? "__blank" : "";   // older settings
@@ -1950,6 +1953,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       if (r.ok) { const t = await r.json(); if (t && (t.savedAt || 0) > (cfg.savedAt || 0)) { cfg = Object.assign({}, DEFAULTS, t); await store.set(CFG_KEY, cfg); setTimeout(() => log("Team settings loaded ✓", "ok"), 300); } }
     } catch {}
     if (!String(cfg.url || "").trim()) { cfg.url = DEFAULT_URL; await store.set(CFG_KEY, cfg); }
+    if (newLink(cfg.url) !== cfg.url) { cfg.url = newLink(cfg.url); await store.set(CFG_KEY, cfg); setTimeout(() => log("Sheet script link updated to the new one ✓", "ok"), 400); }
     if (!cfg.cfgV) { cfg.style = "track123"; cfg.cfgV = 2; await store.set(CFG_KEY, cfg); }
     if ((cfg.cfgV || 0) < 4) {   // v4: Expired is final too - skip it like Delivered
       if (/^\s*delivered\s*$/i.test(String(cfg.skip || "Delivered"))) cfg.skip = "Delivered, Expired";
@@ -1986,7 +1990,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       if (ch[JOB_KEY]) { job = ch[JOB_KEY].newValue || {}; render(); if (job.running) maybeWork(); }
       if (ch[LOG_KEY]) { logLines = ch[LOG_KEY].newValue || []; paintLog(); }
       if (ch.sctrk_theme) { theme = ch.sctrk_theme.newValue || "auto"; applyTheme(); }
-      if (ch[CFG_KEY]) { cfg = Object.assign({}, DEFAULTS, ch[CFG_KEY].newValue || {}); if (!String(cfg.url || "").trim()) cfg.url = DEFAULT_URL; render(); }
+      if (ch[CFG_KEY]) { cfg = Object.assign({}, DEFAULTS, ch[CFG_KEY].newValue || {}); if (!String(cfg.url || "").trim()) cfg.url = DEFAULT_URL; cfg.url = newLink(cfg.url); render(); }
     });
     chrome.runtime.onMessage.addListener((m, _s, reply) => {
       if (m && m.type === "ping") { if (SITE === "side") return; reply({ ok: true, site: SITE }); }

@@ -100,8 +100,10 @@ function guard(writes) {
   const out = guard0(writes);
   if (S.runCode && S.totals) out.forEach((w) => {
     if (w.dateOnly) return;
-    const c = S.runCode[w.row], old = c ? c[6] : undefined, nw = String(w.st || w.status || "").toLowerCase().trim();
-    if (old && nw && nw !== old) S.totals.changed = (S.totals.changed || 0) + 1;
+    const c = S.runCode[w.row], old = c ? c[6] : undefined; if (old) w.old = c[7] || old;      // (the sheet script writes the Status History from it)
+    const nw = String(w.st || w.status || "").toLowerCase().trim();
+    if (old && nw && nw !== old) { S.totals.changed = (S.totals.changed || 0) + 1; if (S.totals.changed <= 3) log(`Changed (example): row ${w.row} “${old}” → “${nw}”.`); }
+    else if (!c) { S.noOldSt = (S.noOldSt || 0) + 1; if (S.noOldSt === 1 || S.noOldSt % 500 === 0) log(`(check) ${S.noOldSt} written row(s) have no record of their old status in this run - they can't be counted as changed.`, "warn"); }
   });
   return out;
 }
@@ -216,7 +218,11 @@ const pageText = (t) => {
 };
 // Google sometimes answers with a web page instead of the result (busy / hiccup / signed-in-account mix-up):
 // send without cookies first, retry a few times, and say what Google's page said if it still fails.
+const NEW_LINK = "https://script.google.com/macros/s/AKfycbxobS3xyj5rXy_OCo97WDJyVj2gXmUd9PVmgY3cFPzBu6b79_KTMdiJAV0pJA9I0L3qbA/exec";
+const OLD_LINKS = /\/macros\/s\/(AKfycbyG0dzcVvyhZ0dTgKEVz7jS5oCX213|AKfycby6Orf_rMgTwqXjPt)/;   // 4.0.1: ShipCube's earlier script links -> the new one
+const newLink = (u) => (OLD_LINKS.test(String(u || "")) ? NEW_LINK : u);
 async function callSheet(url, body) {
+  url = newLink(url);        // a timer or a 24/7 run saved with an earlier link uses the new one too
   if (!ALLOWED.test(url || "")) return { ok: false, error: "That isn't an Apps Script web app link (it must end with /exec)" };
   let last = "";
   for (let i = 0; i < 5; i++) {
@@ -337,11 +343,16 @@ function byCarrier(list) {
 async function flush() {
   if (!S || S.writing || !S.buffer.length || !S.req) return;
   S.writing = true; save();
+  if (S.buffer.length > WRITE_CHUNK) S.buffer.sort((a, b) => a.row - b.row);      // rows that are close together go in one write (much quicker for the sheet)
   const chunk = S.buffer.slice(0, WRITE_CHUNK);
   const r = await sheetCall("update", { items: chunk, history: !!S.nonstop });      // Status History is written in 24/7 mode only
   if (r.ok) {
     S.buffer.splice(0, chunk.length);
     S.written += r.written || 0;
+    if (S.nonstop && !S.histWarned) {      // the Status History must really arrive - say it when it can't
+      if (!(+r.v >= 28)) { S.histWarned = 1; log(`⚠ The LIVE sheet script is ${r.v ? "v" + r.v : "an old version"} - v28 is needed, or the Status History column can stay empty. Paste Tracking_Sheet_Script.gs.txt into the script project of THIS link and deploy a new version there (Manage deployments > ✏): …${String((S.req || {}).url || "").replace(/\/exec.*$/, "").replace(/^.*\/s\//, "").slice(0, 16)}…`, "bad"); }
+      else if (r.histErr) { S.histWarned = 1; log("Status History couldn't be written: " + r.histErr, "bad"); }
+    }
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
     if (r.missing && r.missing.length) log(`${r.missing.length} number(s) were not found in the sheet any more (rows deleted?) - skipped.`, "warn");
     if (S.db) S.dbLeft = (S.dbLeft || []).concat(chunk.map((x) => x.row));
@@ -1355,15 +1366,27 @@ async function startRun(m, sender) {
     const delTxt = String(m.deliveredText || "Delivered").toLowerCase().trim();
     const wasDel = {};
     (r.items || []).forEach((x) => { if (x.status !== undefined) { const t = String(x.status).toLowerCase().trim(); if (t === "delivered" || t === delTxt) wasDel[x.row] = 1; } });
-    S.guardOn = (r.items || []).some((x) => x.status !== undefined);
+    S.guardOn = (app && S.guardOn) || (r.items || []).some((x) => x.status !== undefined);
     // [5] = the row already has a real status (In transit, Info received…): a later "Not found" never replaces it
     const hadSt = {};
     (r.items || []).forEach((x) => { const t = String(x.status == null ? "" : x.status).toLowerCase().trim(); if (t && t !== "not found" && t !== "change tracking number") hadSt[x.row] = 1; });
     const oldSt = {};      // [6] = the status the row had when the run read it (for the "changed" counter)
-    (r.items || []).forEach((x) => { if (x.status !== undefined) oldSt[x.row] = String(x.status).toLowerCase().trim(); });
-    S.queue.forEach((x) => { S.runCode[x.row] = [x.code || "", x.cc || "", "track", x.usps ? 1 : 0, wasDel[x.row] || 0, hadSt[x.row] || 0, oldSt[x.row] || ""]; });
-    S.uq.forEach((x) => { S.runCode[x.row] = ["", "", "usps", 0, wasDel[x.row] || 0, hadSt[x.row] || 0, oldSt[x.row] || ""]; });
-    nfHold.forEach((x) => { if (!S.runCode[x.row]) S.runCode[x.row] = ["", "", "t17", 0, 0, 0, oldSt[x.row] || ""]; });
+    // a script that doesn't send the statuses: a run on ONE status ("Info received") still knows what every row had
+    const oneOnly = Array.isArray(m.only) && m.only.length === 1 && r.onlyApplied ? String(m.only[0]) : "", oldTxt = {};
+    let noSt = 0;
+    (r.items || []).forEach((x) => {
+      let t = x.status === undefined ? oneOnly : String(x.status).trim();
+      if (x.status === undefined) { noSt++; if (t) t = t.charAt(0).toUpperCase() + t.slice(1); }
+      if (t) { oldSt[x.row] = t.toLowerCase(); oldTxt[x.row] = t; }
+    });
+    if (noSt) log(`⚠ The sheet script that is LIVE (deployed) didn't send the current status of ${noSt} row(s) - it is an old version. Paste Tracking_Sheet_Script.gs.txt into Apps Script, then Deploy > Manage deployments > ✏ > New version > Deploy.`, "bad");
+    // the check for new rows (every 5 min) must not touch the rows of this run that are still waiting: their old status was wiped here,
+    // so "Changed" stopped counting and the "never back to an earlier status" protection was lost (fixed in 4.0.0)
+    S.runCode = S.runCode || {};
+    const known = (x) => app && S.runCode[x.row];
+    S.queue.forEach((x) => { if (known(x)) return; S.runCode[x.row] = [x.code || "", x.cc || "", "track", x.usps ? 1 : 0, wasDel[x.row] || 0, hadSt[x.row] || 0, oldSt[x.row] || "", oldTxt[x.row] || ""]; });
+    S.uq.forEach((x) => { if (known(x)) return; S.runCode[x.row] = ["", "", "usps", 0, wasDel[x.row] || 0, hadSt[x.row] || 0, oldSt[x.row] || "", oldTxt[x.row] || ""]; });
+    nfHold.forEach((x) => { if (!S.runCode[x.row]) S.runCode[x.row] = ["", "", "t17", 0, 0, 0, oldSt[x.row] || "", oldTxt[x.row] || ""]; });
     if (!rr) { S.problems = []; S.kept = []; S.scheduled = !!m.scheduled; chrome.storage.local.remove(PROB_KEY).catch(() => {}); }
     if (!S.guardOn && (r.items || []).length) log("Tip: update the sheet script to v14 so rows that already say Delivered are never set back to an earlier status.", "warn");
     S.rng = app && S.rng ? { from: String(Math.min(+S.rng.from || 0, +S.rng.to || 0) || S.rng.from), to: String(Math.max(+S.rng.from || 0, +S.rng.to || 0, +r.to || 0)), dir: 1 } : { from: r.from, to: r.to, dir: r.dir || (m.dir || 1) };
@@ -1402,7 +1425,7 @@ async function startRun(m, sender) {
     topUpTrackTabs().catch(() => {});      // a new part / round / range with more work: back up to the tabs you chose
     if ((S.uq || []).length > (S.upos || 0) && !S.ustop) ensureUspsTabs();
     save(true); kickAll();
-    if (app) { if (added) log(`➕ 24/7: ${added} new row${added > 1 ? "s" : ""} found at the bottom of the sheet - added to this round, tracked next.`, "ok"); }
+    if (app) { const added = +S.nsAdded || 0; if (added) log(`➕ 24/7: ${added} new row${added > 1 ? "s" : ""} found at the bottom of the sheet - added to this round, tracked next.`, "ok"); }
     else if (nr) log(`🔁 24/7 round ${S.nsRoundNo}${S.nsPartOf > 1 ? " · part " + S.nsPartNo + " of " + S.nsPartOf : ""}: ${S.total} numbers to track (finished rows skipped).`, "ok");
     else log(`↻ New range applied: ${S.queue.length + (S.uq || []).length} numbers left to do.`, "ok");
     return { ok: true };
