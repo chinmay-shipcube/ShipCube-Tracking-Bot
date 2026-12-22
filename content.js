@@ -907,12 +907,12 @@
   // 24/7 rows: From / To (either order), always top → bottom; no To = to the end, and new rows at the bottom are picked up
   // Status-wise run (Normal + 24/7): the ticked statuses. "__blank" = empty Status. Nothing ticked = all statuses.
   const LBL_ALIASES = "label created|label-created|pre-transit|pre transit|pretransit|pre-shipment|awaiting item|usps awaiting item";
-  const ST_OPTS = [["__blank","Blank (no status yet)"],["not found","Not found"],["info received","Info received"],["awaiting processing","Awaiting processing"],[LBL_ALIASES,"Label created / Pre-Transit"],["in transit","In transit"],["out for delivery","Out for delivery"],["available for pickup","Available for pickup"],["failed attempt|failed","Failed attempt"],["exception|alert","Exception"],["expired","Expired"],["pending","Pending"]];
+  const ST_OPTS = [["__blank","Blank (no status yet)"],["not found","Not found"],["info received","Info received"],["awaiting status|awaiting processing","Awaiting status"],[LBL_ALIASES,"Label created / Pre-Transit"],["in transit","In transit"],["out for delivery","Out for delivery"],["available for pickup","Available for pickup"],["failed attempt|failed","Failed attempt"],["exception|alert","Exception"],["expired","Expired"],["pending","Pending"]];
   // v3.8: colour of a status (panel chips)
   const stCls = (k) => { const t = String(k || "").toLowerCase();
     return /^delivered/.test(t) ? "g" : /pre.?transit|label|info received|awaiting|pending|pre.?shipment/.test(t) ? "y" : /out for delivery|pickup/.test(t) ? "t"
       : /exception|alert|fail|return|expired/.test(t) ? "r" : /transit/.test(t) ? "b" : /not found|^\(blank\)$|^$/.test(t) ? "n" : "o"; };
-  const ST_MIGR = { "exception": "exception|alert" };      // v3.8: old saved choices -> the new list
+  const ST_MIGR = { "awaiting processing": "awaiting status|awaiting processing", "awaiting status": "awaiting status|awaiting processing", "exception": "exception|alert" };      // v3.8: old saved choices -> the new list
   const stSel = () => {
     if (Array.isArray(cfg.stSel)) return [...new Set(cfg.stSel.map((v) => ST_MIGR[v] || v))];
     const v = cfg.nsStatus !== undefined && cfg.nsStatus !== null ? cfg.nsStatus : cfg.onlyBNF ? "__bnf" : cfg.onlyNF ? "not found" : cfg.onlyBlank ? "__blank" : "";   // older settings
@@ -1384,8 +1384,8 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       }
       const lastEv = rec && (rec.lastDesc || rec.lastTime) ? `${rec.lastDesc || ""}${rec.lastTime ? " (" + rec.lastTime + ")" : ""}`.trim()
         : cp && (cp.event || cp.date) ? `${cp.event || ""}${cp.date ? " (" + cp.date + ")" : ""}`.trim() : "";
-      // "Info received" is only a created label. When the newest event says the parcel already left us / is on its way to the carrier's centre, write "Awaiting processing" instead (the wording DHL uses)
-      const det2 = /^info received$/i.test(det) && /en.?route|left (the |our |origin )?(facility|warehouse|hub)|departed|picked up|handed (over )?to|dispatched|shipped|on its way to|to (the )?(dhl|carrier|sort|distribution)/i.test(String((rec && rec.lastDesc) || (cp && cp.event) || "")) && !/label (created|printed)|shipment information|order (received|processed)/i.test(String((rec && rec.lastDesc) || (cp && cp.event) || "")) ? "Awaiting processing" : det;
+      // "Info received" is only a created label. When the newest event says the parcel already left us / is on its way to the carrier's centre, write "Awaiting status" instead (until 4.0.1 it was "Awaiting processing")
+      const det2 = /^info received$/i.test(det) && /en.?route|left (the |our |origin )?(facility|warehouse|hub)|departed|picked up|handed (over )?to|dispatched|shipped|on its way to|to (the )?(dhl|carrier|sort|distribution)/i.test(String((rec && rec.lastDesc) || (cp && cp.event) || "")) && !/label (created|printed)|shipment information|order (received|processed)/i.test(String((rec && rec.lastDesc) || (cp && cp.event) || "")) ? "Awaiting status" : det;
       counts[det2] = (counts[det2] || 0) + 1;
       const isDel = /^delivered$/i.test(det);
       const status = cfg.style === "simple" ? (isDel ? cfg.deliveredText || "Delivered" : cfg.notDeliveredText || "not delivered") : det2;

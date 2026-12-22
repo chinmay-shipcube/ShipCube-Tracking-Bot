@@ -102,7 +102,8 @@ function guard(writes) {
     if (w.dateOnly) return;
     const c = S.runCode[w.row], old = c ? c[6] : undefined; if (old) w.old = c[7] || old;      // (the sheet script writes the Status History from it)
     const nw = String(w.st || w.status || "").toLowerCase().trim();
-    if (old && nw && nw !== old) { S.totals.changed = (S.totals.changed || 0) + 1; if (S.totals.changed <= 3) log(`Changed (example): row ${w.row} “${old}” → “${nw}”.`); }
+    const same = /^awaiting (status|processing)$/.test(old || "") && nw === "awaiting status";      // only the new name of the same status - not a change
+    if (old && nw && nw !== old && !same) { S.totals.changed = (S.totals.changed || 0) + 1; if (S.totals.changed <= 3) log(`Changed (example): row ${w.row} “${old}” → “${nw}”.`); }
     else if (!c) { S.noOldSt = (S.noOldSt || 0) + 1; if (S.noOldSt === 1 || S.noOldSt % 500 === 0) log(`(check) ${S.noOldSt} written row(s) have no record of their old status in this run - they can't be counted as changed.`, "warn"); }
   });
   return out;
