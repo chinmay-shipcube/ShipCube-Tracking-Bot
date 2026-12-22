@@ -254,7 +254,24 @@ async function sheetCall(action, extra) {
 }
 
 // read the whole range at once ('list'); an older script without 'list' is read 100 at a time instead
+// 4.0.4: CARRIER FILTER - the group an order belongs to: the sheet's Carrier column, or (when that cell is empty) the tracking number
+function carFam(car, tn) {
+  const v = String(car || "").toLowerCase().replace(/[_\-]+/g, " ").replace(/\s+/g, " ").trim(), t = String(tn || "").toUpperCase();
+  if (v) return /amazon/.test(v) ? "amazon" : /dhl/.test(v) ? "dhl" : /usps|endicia|stamps/.test(v) ? "usps" : /\bups\b/.test(v) ? "ups" : /fed ?ex/.test(v) ? "fedex"
+    : /uni ?uni/.test(v) ? "uniuni" : /gofo/.test(v) ? "gofo" : /on ?trac/.test(v) ? "ontrac" : "other";
+  return /^TBA/.test(t) ? "amazon" : /^1Z/.test(t) ? "ups" : /^UUS|^UNI/.test(t) ? "uniuni" : /^GF/.test(t) ? "gofo" : /^9[1-5]\d{18,24}$/.test(t) ? "usps" : "other";
+}
+// every read of the sheet goes through here, so parts, rounds, new rows and range changes all keep to the chosen carriers
 async function readRange(o) {
+  const r = await readRange0(o);
+  if (r && r.ok && Array.isArray(o.cars) && o.cars.length) {
+    const want = new Set(o.cars), n0 = (r.items || []).length;
+    r.items = (r.items || []).filter((x) => want.has(carFam(x.carrier, x.tn)));
+    r.carOut = n0 - r.items.length;
+  }
+  return r;
+}
+async function readRange0(o) {
   const ask = { from: o.from || "", to: o.to || "", dir: o.dir, skip: o.skip || [], only: o.only || [], onlyBlank: !!o.onlyBlank, fresh: +o.fresh || 0, now: o.now || "",
     dateFrom: o.dateFrom || "", dateTo: o.dateTo || "", dateKind: o.dateKind || "order" };   // v3.8: date filter (sheet script v25)
   let r = await sheetCall("list", ask);
@@ -1188,12 +1205,13 @@ async function startRun(m, sender) {
         const nf = +acc.to + 1, nt = part.uTo ? Math.min(part.uTo, nf + PART_SIZE - 1) : nf + PART_SIZE - 1;
         const r2 = await readRange(Object.assign({}, mRead, { from: String(nf), to: String(nt) }));
         if (!r2.ok) break;                               // keep what is read so far - the rest comes in the next part
-        acc = Object.assign({}, r2, { items: (acc.items || []).concat(r2.items || []), from: acc.from, skipped: (acc.skipped || 0) + (r2.skipped || 0) }); extended++;
+        acc = Object.assign({}, r2, { items: (acc.items || []).concat(r2.items || []), from: acc.from, skipped: (acc.skipped || 0) + (r2.skipped || 0), carOut: (acc.carOut || 0) + (r2.carOut || 0) }); extended++;
       }
       if ((acc.items || []).length > PART_SIZE) { acc.items = acc.items.slice(0, PART_SIZE); acc.to = +acc.items[PART_SIZE - 1].row; }
       if (extended) log(`Part of ${acc.items.length} rows to check: read on to sheet row ${acc.to} (most rows before it were already done or filtered out).`);
       r = acc;
     }
+    if (r.ok && r.carOut !== undefined && !app) log(`Carrier filter (${m.cars.join(", ")}): ${(r.items || []).length} orders match, ${r.carOut} of other carriers are left as they are.`);
     if (S.alert && /sheet/i.test(S.alert)) S.alert = "";
     if (!S.running) return { ok: true };                 // stopped meanwhile
     if (!r.ok && app) return { ok: false, error: r.error };         // no new rows / sheet busy: tried again in 5 min

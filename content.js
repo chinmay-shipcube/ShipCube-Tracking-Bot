@@ -632,6 +632,12 @@
             <div class="mselbox"><div class="sthead"><span>Status</span><span>Orders <a data-a="stre" title="Count again">↻</a></span></div>
             ${ST_OPTS.map(([v, l]) => `<label class="stopt"><input type="checkbox" data-st="${v}"><i class="dot ${stCls(l)}"></i><span class="nm">${l}</span><b class="cnt" data-cnt="${v}">–</b></label>`).join("")}<div data-a="stdyn" style="display:contents"></div>
             <div class="stfoot"><span data-a="sttot" class="muted"></span><button class="sm" data-a="nstclr">Clear (check all statuses)</button></div></div></details>
+          <div data-a="carsec">
+          <div class="fl" style="margin-top:10px">Carrier</div>
+          <details data-a="card" class="msel"><summary title="Check only the orders of these carriers (from the sheet's Carrier column). Tick one or more, or All carriers."><span data-a="carn" style="font-weight:600">All carriers</span></summary>
+            <div class="mselbox"><label class="stopt"><input type="checkbox" data-carall><span class="nm"><b>All carriers</b></span></label>
+            ${CAR_OPTS.map(([v, l, t]) => `<label class="stopt" title="${t}"><input type="checkbox" data-car="${v}"><span class="nm">${l}</span></label>`).join("")}</div></details>
+          </div>
           <div data-a="datesec">
           <div class="fl" style="margin-top:10px">Date</div>
           <div class="row" style="gap:6px"><select data-a="dkind" style="flex:1" title="Check only rows whose date is between the two dates below">
@@ -761,6 +767,9 @@
     $('[data-a="tmoff"]').onclick = async () => { await bg({ type: "timerOff" }); log("⏱ Timer is off.", "ok"); };
     const stSave = async () => { cfg.stSel = [...panel.querySelectorAll("[data-st]")].filter((x) => x.checked).map((x) => x.dataset.st); stSync(); await saveCfg(); render(); };
     panel.querySelectorAll("[data-st]").forEach((x) => { x.onchange = stSave; });
+    const carSave = async (list) => { cfg.carSel = list.length === CAR_OPTS.length ? [] : list; await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render(); if (typeof paintCounts === "function") paintCounts(); };
+    panel.querySelectorAll("[data-car]").forEach((x) => { x.onchange = () => carSave([...panel.querySelectorAll("[data-car]")].filter((y) => y.checked).map((y) => y.dataset.car)); });
+    panel.querySelector("[data-carall]").onchange = () => carSave([]);       // All = no carrier filter
     $('[data-a="nstclr"]').onclick = async () => { panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = false; }); await stSave(); };
     // v3.8: statuses that are not in the list (found in the sheet, or chosen before) get their own tick box
     const addDynSt = (v, label) => {
@@ -793,7 +802,7 @@
       if (!c) { $('[data-a="nstn"]').textContent = ""; $('[data-a="sttot"]').textContent = ""; return; }
       const all = Object.values(c).reduce((x, y) => x + y, 0), del = sumOf("delivered") || 0;
       const n = chosen.length ? chosen.reduce((x, v) => x + (sumOf(v) || 0), 0) : all - del;
-      $('[data-a="nstn"]').textContent = `· ${n.toLocaleString()} order${n === 1 ? "" : "s"}`;
+      $('[data-a="nstn"]').textContent = `· ${n.toLocaleString()} order${n === 1 ? "" : "s"}${carSel().length ? " (all carriers)" : ""}`;
       $('[data-a="sttot"]').textContent = `${all.toLocaleString()} orders in rows ${stCnt.from}–${stCnt.to}${stCnt.dateApplied ? " (date filter on)" : ""}`;
     };
     const loadCounts = async (showTable) => {
@@ -923,6 +932,12 @@
   const stList = () => { const p = stParts(); return !p.blank && !onlyNFset(p.rest) ? p.rest : []; };                 // sheet filter (statuses without "blank")
   const stSetArr = () => { const p = stParts(); return p.blank && p.rest.length && !onlyNFset(p.rest) ? [""].concat(p.rest) : null; };   // blank + statuses: filtered by the bot
   const stSync = () => { const p = stParts(); cfg.onlyBlank = p.blank && !p.rest.length; cfg.onlyNF = !p.blank && onlyNFset(p.rest); cfg.onlyBNF = p.blank && onlyNFset(p.rest); };
+  // 4.0.4: CARRIER FILTER (Track123 page, Normal + 24/7). Nothing chosen = all carriers. The bot (bg.js carFam) sorts every order into one of these groups.
+  const CAR_OPTS = [["amazon", "Amazon", "amazon_shipping_api_v2 and every other Amazon carrier"], ["dhl", "DHL", "dhl_ecommerce and every other DHL carrier"], ["ups", "UPS", "ups (not usps)"], ["fedex", "FedEx", "fedex"],
+    ["uniuni", "UniUni", "uni_uni"], ["gofo", "GOFO", "gofo"], ["ontrac", "OnTrac", "ontrac"], ["other", "Other / no carrier", "Every carrier that is not in this list, and orders whose Carrier cell is empty and can't be told from the number"]];
+  const carSel = () => (BOTID === "u" ? [] : (Array.isArray(cfg.carSel) ? cfg.carSel : []).filter((v) => CAR_OPTS.some((o) => o[0] === v)));
+  const carNames = () => carSel().map((v) => CAR_OPTS.find((o) => o[0] === v)[1]);
+  const carText = () => { const n = carNames(); return n.length ? " · carrier " + n.join(", ") : ""; };
   const stNames = () => stSel().map((v) => (ST_OPTS.find((o) => o[0] === v) || [v, v])[1]);
   const dateArgs = () => (cfg.dateKind && (cfg.dateFrom || cfg.dateTo) ? { dateKind: cfg.dateKind, dateFrom: cfg.dateFrom || "", dateTo: cfg.dateTo || "" } : {});
   const dateText = () => { const d = dateArgs(); return d.dateKind ? ` · ${d.dateKind === "status" ? "status date" : d.dateKind === "checked" ? "checked" : "order date"} ${d.dateFrom || "…"} → ${d.dateTo || "…"}` : ""; };
@@ -940,7 +955,7 @@
     const rev = isReverse();
     const fs = cfg.from ? `row ${cfg.from}` : rev ? "last row" : "first row";
     const ts = cfg.to ? `row ${cfg.to}` : rev ? "the top (no orders left)" : "the end (no orders left)";
-    return `${fs} → ${ts}  (${rev ? "REVERSE: bottom to top ↑" : "top to bottom ↓"})`;
+    return `${fs} → ${ts}  (${rev ? "REVERSE: bottom to top ↑" : "top to bottom ↓"})${carText()}`;
   }
   function setStep(k, v) { const el = panel && panel.querySelector(`[data-step="${k}"]`); if (el) el.className = "st" + (v ? " " + v : ""); }
   // dark mode: cfg.theme = "auto" (follows Windows / Chrome), "dark" or "light"
@@ -1013,6 +1028,8 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = cfg.nonstop ? "" : "none"; sc.parentElement.style.gridTemplateColumns = cfg.nonstop ? "repeat(5,1fr)" : "repeat(4,1fr)"; }   // "changed" is a 24/7 counter
     { const sel = stSel(); panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = sel.includes(x.dataset.st); x.disabled = run; }); $('[data-a="nstclr"]').disabled = run;
       const n = stNames(); $('[data-a="nsts"]').textContent = n.length ? (n.length > 2 ? `${n.length} statuses chosen` : n.join(", ")) : "All statuses (except Delivered)"; }
+    { const cs = carSel(), al = panel.querySelector("[data-carall]"), n = carNames(); panel.querySelectorAll("[data-car]").forEach((x) => { x.checked = cs.includes(x.dataset.car); x.disabled = run; });
+      al.checked = !cs.length; al.disabled = run; $('[data-a="carn"]').textContent = n.length ? n.join(", ") : "All carriers"; $('[data-a="carsec"]').style.display = BOTID === "u" ? "none" : ""; }
     { $('[data-a="dkind"]').value = cfg.dateKind || ""; $('[data-a="dfrom"]').value = cfg.dateFrom || ""; $('[data-a="dto"]').value = cfg.dateTo || "";
       $('[data-a="drow"]').style.display = cfg.dateKind ? "" : "none";
       ['[data-a="dkind"]', '[data-a="dfrom"]', '[data-a="dto"]'].forEach((q) => { $(q).disabled = run; }); panel.querySelectorAll("[data-dq]").forEach((b) => { b.disabled = run; }); }
@@ -1025,7 +1042,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       panel.querySelectorAll("[data-usps]").forEach((x) => { x.classList.toggle("on", x.dataset.usps === sel); x.disabled = run && (cfg.nsUspsOnly ? x.dataset.usps !== "only" : x.dataset.usps === "only"); }); }
     $('[data-a="rangebox"]').style.display = "";
     $('[data-a="rev"]').style.display = "";       // v3.8.2: Reverse in Normal and 24/7
-    if (cfg.nonstop) $('[data-a="dir"]').textContent = nsRange().text + nsStText() + (cfg.to ? "" : " · new rows at the bottom are picked up");
+    if (cfg.nonstop) $('[data-a="dir"]').textContent = nsRange().text + nsStText() + carText() + (cfg.to ? "" : " · new rows at the bottom are picked up");
     $('[data-a="whatsec"]').style.display = cfg.nonstop ? "none" : "";
     // 24/7 has its own rules: no carrier-first choice, no "USPS rows" choice (the usps.com On/Off switch does it), no restart button
     if (cfg.nonstop) {
@@ -1165,6 +1182,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };
+    msg.cars = carSel();         // 4.0.4: carrier filter
     msg.stSet = stSetArr();      // empty Status + some statuses together: the bot picks them out
     Object.assign(msg, dateArgs());       // v3.8: date filter (sheet script v25)
     if (msg.dateKind) msg.rangeText = (msg.rangeText || "") + dateText();
@@ -1173,7 +1191,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       const both = cfg.useCarrier !== false;
       const [pk, pn] = String(cfg.pcSplit || "1/1").split("/").map(Number);
       Object.assign(msg, { nonstop: true, gentle: false, ownWindow: false, nsBreak: cfg.nsBreakOn ? (+cfg.nsBreak || 5) : 0, resume: false, pcIdx: pk || 1, pcOf: pn || 1, uspsOff: cfg.nsUspsOnly ? false : !!cfg.uspsOff, uspsOnly: !!cfg.nsUspsOnly, parts: !!cfg.nsParts, timed: !!cfg.timed, timedMaxH: cfg.timed ? (+(cfg.tm || {}).maxH || 0) : 0, skip: skip.concat(["change tracking number"]), from: nr.from, to: nr.to, dir: nr.dir, only: cfg.onlyNF ? ["not found"] : stList(), onlyNF: false, onlyBlank: !!cfg.onlyBlank, onlyBNF: !!cfg.onlyBNF, sites: "",
-        carrierFirst: !!cfg.carrierFirst && BOTID !== "u", uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() + dateText() });
+        carrierFirst: !!cfg.carrierFirst && BOTID !== "u", uspsMode: both ? "site" : "t123", uspsSite: both, rangeText: nr.text + nsStText() + carText() + dateText() });
       if (!msg.couriers.length && both) msg.couriers = await courierList();
     }
     // scheduled runs repeat the settings of the last ▶ Start (sheet, rows, speed, sites, USPS…)
