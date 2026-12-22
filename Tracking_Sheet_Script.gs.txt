@@ -42,6 +42,7 @@
  *   The bot's Settings can also force a column letter (e.g. F / G) if you ever rename a heading.
  */
 
+const SCRIPT_VERSION = 27;   // the bot shows this number in its panel and warns when it is older than the bot needs
 const KEEP_LAST_STATUS = true;   // v26: true = a "Not found" never replaces a status the row had before (Status cell or Status History)
 const TOKEN = 'shipcube';   // password - must match "Password" in the bot's Settings > Google Sheet
 const SHEET_NAME = '';      // tab to use; leave '' for the FIRST tab (the bot can also send a tab name)
@@ -158,7 +159,7 @@ function doPost(e) {
       const found = {};
       Object.keys(map.cols).forEach(function (f) { found[f] = colLetter_(map.cols[f]) + ' = ' + map.names[f]; });
       if (!map.cols.date && map.cols.status) found.date = colLetter_(sh.getLastColumn() + 1) + ' = Date (will be added)';
-      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: 24 });
+      return reply_({ ok: true, file: ss.getName(), sheet: sh.getName(), headerRow: map.headerRow, firstRow: firstRow, lastRow: lastRow, columns: found, script: SCRIPT_VERSION });
     }
     if (!map.cols.tracking) return reply_({ ok: false, error: 'No "Tracking Number" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
     if (!map.cols.status) return reply_({ ok: false, error: 'No "Status" column found (first 5 rows). Add the heading or set the column letter in the bot.' });
@@ -359,6 +360,7 @@ function update_(sh, map, firstRow, lastRow, data) {
           const last = lastRealStatus_(sv[i][0], hv ? hv[i][0] : '');
           if (!last) continue;
           cellsOf.status[r] = last; keptLast++;
+          delete reds[r]; plain[r] = 1;      // the row keeps a real status, so it must NOT turn red (and an old red is cleared below)
           if (map.cols.t123) (cellsOf.t123 = cellsOf.t123 || {})[r] = 'Not found on the last check - last known status kept';
         }
       });
@@ -428,7 +430,7 @@ function update_(sh, map, firstRow, lastRow, data) {
     for (let k = 0; k < clear.length; k += 400) sh.getRangeList(clear.slice(k, k + 400)).setBackground(null);
   }
   SpreadsheetApp.flush();
-  return { keptLast: keptLast, ok: true, written: written, moved: moved, missing: missing, v: 26 };
+  return { keptLast: keptLast, ok: true, written: written, moved: moved, missing: missing, v: SCRIPT_VERSION };
 }
 
 // v25: DATE FILTER. data.dateFrom / data.dateTo = 'yyyy-MM-dd' (either may be empty), data.dateKind = 'order' | 'status' | 'checked'
@@ -585,4 +587,24 @@ function setupNightlyTrim() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'trimNow') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('trimNow').timeBased().everyDays(1).atHour(3).create();
   console.log('Nightly trim set for about 3 am (' + (TRIM_DRY_RUN ? 'DRY RUN - nothing is deleted until TRIM_DRY_RUN = false' : 'LIVE') + ')');
+}
+
+
+/**
+ * ONE-TIME CLEAN-UP (v27): run this once from the Apps Script editor (select cleanBotRed, press Run).
+ * It removes the bot's red from every Status cell that does NOT say "Not found" (rows that were Not found once, then got a real status).
+ */
+function cleanBotRed() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  const hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0].map(function (h) { return String(h).toLowerCase().trim(); });
+  const sc = hdr.indexOf('status') + 1;
+  if (!sc) throw new Error('No "Status" column found in row 1 of the first tab.');
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return;
+  const vals = sh.getRange(2, sc, n, 1).getDisplayValues(), bgs = sh.getRange(2, sc, n, 1).getBackgrounds();
+  const cells = [];
+  for (let i = 0; i < n; i++) if (String(bgs[i][0]).toLowerCase() === '#ff0000' && !/^not found$/i.test(String(vals[i][0]).trim())) cells.push(sh.getRange(i + 2, sc).getA1Notation());
+  for (let k = 0; k < cells.length; k += 400) sh.getRangeList(cells.slice(k, k + 400)).setBackground(null);
+  SpreadsheetApp.flush();
+  Logger.log('Red removed from ' + cells.length + ' cell(s).');
 }
