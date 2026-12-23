@@ -376,11 +376,6 @@
         #sctrk-bot button.p:hover{background:var(--gold2)}
         #sctrk-bot button:disabled{opacity:.5;cursor:default}
         #sctrk-bot .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-        #sctrk-bot .dbox{position:relative;display:flex;flex:1;min-width:0;align-items:center}
-        #sctrk-bot .dbox input[type=text]{flex:1;min-width:0;width:100%;padding-right:28px;letter-spacing:.3px}
-        #sctrk-bot .dbox input[type=text].bad{color:#DC2626;border-color:#DC2626}
-        #sctrk-bot .dbox .dpk{position:absolute;right:3px;border:0;background:transparent;padding:2px 4px;cursor:pointer;font-size:13px;line-height:1}
-        #sctrk-bot .dbox input[type=date]{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
         #sctrk-bot label{display:flex;gap:6px;align-items:center;cursor:pointer;margin:0;font-weight:400}
         #sctrk-bot input[type=checkbox]{accent-color:var(--navy);margin:0}
         #sctrk-bot input:not([type=checkbox]),#sctrk-bot select{font:12px "Segoe UI",sans-serif;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);height:auto}
@@ -649,8 +644,7 @@
           <div class="row" style="gap:6px"><select data-a="dkind" style="flex:1" title="Check only rows whose date is between the two dates below">
             <option value="">Any date (no date filter)</option><option value="order">Order / Ship date column</option><option value="status">Status date (Date column)</option><option value="checked">Last checked (Checked On)</option></select></div>
           <div data-a="drow" style="display:none;margin-top:6px">
-            <div class="row" style="gap:6px">From <span class="dbox"><input type="text" data-a="dfrom" placeholder="dd.mm.yy" maxlength="10" inputmode="numeric" spellcheck="false"><button class="dpk" data-pick="dfrom" title="Pick a date">📅</button><input type="date" data-pk="dfrom" tabindex="-1" aria-hidden="true"></span>
-              to <span class="dbox"><input type="text" data-a="dto" placeholder="dd.mm.yy" maxlength="10" inputmode="numeric" spellcheck="false"><button class="dpk" data-pick="dto" title="Pick a date">📅</button><input type="date" data-pk="dto" tabindex="-1" aria-hidden="true"></span></div>
+            <div class="row" style="gap:6px">From <input type="date" data-a="dfrom" style="flex:1;min-width:0"> to <input type="date" data-a="dto" style="flex:1;min-width:0"></div>
             <div class="row" style="gap:4px;margin-top:6px"><button class="sm" data-dq="0">Today</button><button class="sm" data-dq="1">Yesterday</button><button class="sm" data-dq="7">Last 7 days</button><button class="sm" data-dq="30">Last 30 days</button><button class="sm" data-dq="x">Clear</button></div></div>
           </div>
           <div class="row" style="margin-top:10px"><button data-a="stcount" title="Counts every status in the rows and dates you chose (needs sheet script v25)">Show all statuses in the sheet</button></div>
@@ -790,35 +784,13 @@
     stSel().forEach((v) => { if (v !== "__blank") addDynSt(v); });
     // v3.8: DATE FILTER
     const pad2 = (n) => String(n).padStart(2, "0"), ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-    // 4.1.0: the dates show as dd.mm.yy (typed or picked with 📅); they are still saved as yyyy-mm-dd
-    const dShow = (v) => { const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : ""; };
-    const dRead = (t) => {            // "25.11.26", "25.11.2026", "25/11/26", "25-11-26", "251126" -> "2026-11-25"; "" = empty; null = not a date
-      t = String(t || "").trim(); if (!t) return "";
-      let m = t.match(/^(\d{1,2})[.\/\-\s](\d{1,2})[.\/\-\s](\d{2}|\d{4})$/) || t.match(/^(\d{2})(\d{2})(\d{2}|\d{4})$/);
-      if (!m) return null;
-      const d = +m[1], mo = +m[2], y = m[3].length === 2 ? 2000 + +m[3] : +m[3], dt = new Date(y, mo - 1, d);
-      return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d ? ymd(dt) : null;
-    };
-    const dSave = async () => {
-      const f = dRead($('[data-a="dfrom"]').value), t = dRead($('[data-a="dto"]').value);
-      $('[data-a="dfrom"]').classList.toggle("bad", f === null); $('[data-a="dto"]').classList.toggle("bad", t === null);
-      if (f === null || t === null) return;                       // not a date yet: red, nothing saved
-      cfg.dateKind = $('[data-a="dkind"]').value; cfg.dateFrom = f; cfg.dateTo = t; await saveCfg(); render();
-    };
-    $('[data-a="dkind"]').onchange = dSave;
-    ["dfrom", "dto"].forEach((k) => {
-      const box = $(`[data-a="${k}"]`), pk = panel.querySelector(`[data-pk="${k}"]`);
-      box.onchange = dSave;
-      box.onblur = () => { const v = dRead(box.value); if (v) box.value = dShow(v); };
-      box.onkeydown = (e) => { if (e.key === "Enter") box.blur(); };
-      panel.querySelector(`[data-pick="${k}"]`).onclick = () => { const v = dRead(box.value); pk.value = v || ""; try { pk.showPicker(); } catch { pk.focus(); pk.click(); } };
-      pk.onchange = () => { box.value = dShow(pk.value); dSave(); };
-    });
+    const dSave = async () => { cfg.dateKind = $('[data-a="dkind"]').value; cfg.dateFrom = $('[data-a="dfrom"]').value; cfg.dateTo = $('[data-a="dto"]').value; await saveCfg(); render(); };
+    ['[data-a="dkind"]', '[data-a="dfrom"]', '[data-a="dto"]'].forEach((q) => { $(q).onchange = dSave; });
     panel.querySelectorAll("[data-dq]").forEach((b) => b.onclick = async () => {
       const q = b.dataset.dq, t = new Date();
       if (q === "x") { $('[data-a="dfrom"]').value = ""; $('[data-a="dto"]').value = ""; }
-      else if (q === "1") { const y = new Date(t.getTime() - 86400000); $('[data-a="dfrom"]').value = dShow(ymd(y)); $('[data-a="dto"]').value = dShow(ymd(y)); }
-      else { $('[data-a="dfrom"]').value = dShow(ymd(new Date(t.getTime() - Math.max(0, +q - 1) * 86400000))); $('[data-a="dto"]').value = dShow(ymd(t)); }
+      else if (q === "1") { const y = new Date(t.getTime() - 86400000); $('[data-a="dfrom"]').value = ymd(y); $('[data-a="dto"]').value = ymd(y); }
+      else { $('[data-a="dfrom"]').value = ymd(new Date(t.getTime() - Math.max(0, +q - 1) * 86400000)); $('[data-a="dto"]').value = ymd(t); }
       await dSave();
     });
     // v3.8: "Show all statuses in the sheet" - every status in the chosen rows / dates with how many rows have it
@@ -969,9 +941,8 @@
   const carNames = () => carSel().map((v) => CAR_OPTS.find((o) => o[0] === v)[1]);
   const carText = () => { const n = carNames(); return n.length ? " · carrier " + n.join(", ") : ""; };
   const stNames = () => stSel().map((v) => (ST_OPTS.find((o) => o[0] === v) || [v, v])[1]);
-  const dmy = (v) => { const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : String(v || ""); };
   const dateArgs = () => (cfg.dateKind && (cfg.dateFrom || cfg.dateTo) ? { dateKind: cfg.dateKind, dateFrom: cfg.dateFrom || "", dateTo: cfg.dateTo || "" } : {});
-  const dateText = () => { const d = dateArgs(); return d.dateKind ? ` · ${d.dateKind === "status" ? "status date" : d.dateKind === "checked" ? "checked" : "order date"} ${dmy(d.dateFrom) || "…"} → ${dmy(d.dateTo) || "…"}` : ""; };
+  const dateText = () => { const d = dateArgs(); return d.dateKind ? ` · ${d.dateKind === "status" ? "status date" : d.dateKind === "checked" ? "checked" : "order date"} ${d.dateFrom || "…"} → ${d.dateTo || "…"}` : ""; };
   const nsStText = () => { const n = stNames(); return n.length ? " · only " + n.join(", ") : ""; };
   const nsRange = () => {
     let f = +cfg.from || 0, t = +cfg.to || 0;
@@ -1062,10 +1033,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     { const h = $('[data-a="histn"]'); h.checked = !!cfg.histNormal; h.disabled = run; $('[data-a="histrow"]').style.display = cfg.nonstop ? "none" : ""; }
     { const cs = carSel(), al = panel.querySelector("[data-carall]"), n = carNames(); panel.querySelectorAll("[data-car]").forEach((x) => { x.checked = cs.includes(x.dataset.car); x.disabled = run; });
       al.checked = !cs.length; al.disabled = run; $('[data-a="carn"]').textContent = n.length ? n.join(", ") : "All carriers"; $('[data-a="carsec"]').style.display = BOTID === "u" ? "none" : ""; }
-    { $('[data-a="dkind"]').value = cfg.dateKind || "";
-      const ddShow = (v) => { const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}.${m[2]}.${m[1].slice(2)}` : ""; };
-      ["dfrom", "dto"].forEach((k) => { const el = $(`[data-a="${k}"]`); if (document.activeElement !== el && !el.classList.contains("bad")) el.value = ddShow(cfg[k === "dfrom" ? "dateFrom" : "dateTo"]); });
-      panel.querySelectorAll("[data-pick]").forEach((b) => { b.disabled = run; });
+    { $('[data-a="dkind"]').value = cfg.dateKind || ""; $('[data-a="dfrom"]').value = cfg.dateFrom || ""; $('[data-a="dto"]').value = cfg.dateTo || "";
       $('[data-a="drow"]').style.display = cfg.dateKind ? "" : "none";
       ['[data-a="dkind"]', '[data-a="dfrom"]', '[data-a="dto"]'].forEach((q) => { $(q).disabled = run; }); panel.querySelectorAll("[data-dq]").forEach((b) => { b.disabled = run; }); }
     $('[data-a="stcount"]').disabled = run;
