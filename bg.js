@@ -277,10 +277,51 @@ async function readRange(o) {
   }
   return r;
 }
+// 4.0.9: a big range is read in PARTS of 20,000 rows (3 at a time) instead of one huge request.
+// One request over 100,000+ rows of a big sheet can run past Google's 6-minute limit / Chrome's 5-minute limit for the
+// bot's background page - it then failed ("Network error: Failed to fetch") and was tried again and again, so the bot
+// stayed on "reading the rows…" for 10+ minutes.
+const LIST_PART = 20000, LIST_PAR = 3;
+async function listInParts(ask) {
+  const p = await sheetCall("ping", {});
+  if (!p || !p.ok || !(+p.firstRow) || !(+p.lastRow)) return sheetCall("list", ask);         // can't tell the size: one request, as before
+  const first = +p.firstRow, last = +p.lastRow;
+  const f0 = +ask.from || 0, t0 = +ask.to || 0;
+  const dir = f0 && t0 ? (f0 > t0 ? -1 : 1) : (+ask.dir === -1 ? -1 : 1);
+  const clamp = (r) => Math.max(first, Math.min(last, r));
+  const from = clamp(f0 || (dir > 0 ? first : last)), to = clamp(t0 || (dir > 0 ? last : first));
+  const lo = Math.min(from, to), hi = Math.max(from, to);
+  if ((to - from) * dir < 0 || hi - lo + 1 <= LIST_PART) return sheetCall("list", ask);
+  const parts = [];                                   // in the order the run goes (top to bottom, or bottom to top)
+  if (dir > 0) for (let a = lo; a <= hi; a += LIST_PART) parts.push([a, Math.min(hi, a + LIST_PART - 1)]);
+  else for (let b = hi; b >= lo; b -= LIST_PART) parts.push([b, Math.max(lo, b - LIST_PART + 1)]);
+  log(`Reading rows ${from}–${to} in ${parts.length} parts of ${LIST_PART.toLocaleString()} rows…`, "muted");
+  const res = new Array(parts.length); let next = 0, done = 0, fail = null;
+  const worker = async () => {
+    while (!fail && next < parts.length) {
+      const k = next++, [a, b] = parts[k];
+      let r = await sheetCall("list", Object.assign({}, ask, { from: String(a), to: String(b), dir }));
+      if (!r.ok && !fail) r = await sheetCall("list", Object.assign({}, ask, { from: String(a), to: String(b), dir }));   // one more try for this part
+      if (!r.ok) { fail = fail || r; return; }
+      res[k] = r; done++;
+      if (done % 3 === 0 || done === parts.length) log(`Reading the sheet: ${done}/${parts.length} parts read…`, "muted");
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LIST_PAR, parts.length) }, worker));
+  if (fail) return fail;
+  const all = { ok: true, items: [], broken: [], invalid: [], skipped: 0, skippedFresh: 0, skippedDate: 0, from, to, dir, firstRow: first, lastRow: last, nextRow: to + dir, remaining: 0 };
+  ["freshApplied", "onlyApplied", "blankApplied", "dateApplied", "freshNoColumn"].forEach((k) => { all[k] = res.every((r) => r[k]); });
+  res.forEach((r) => {
+    all.items = all.items.concat(r.items || []); all.broken = all.broken.concat(r.broken || []); all.invalid = all.invalid.concat(r.invalid || []);
+    all.skipped += r.skipped || 0; all.skippedFresh += r.skippedFresh || 0; all.skippedDate += r.skippedDate || 0;
+  });
+  all.done = !all.items.length;
+  return all;
+}
 async function readRange0(o) {
   const ask = { from: o.from || "", to: o.to || "", dir: o.dir, skip: o.skip || [], only: o.only || [], onlyBlank: !!o.onlyBlank, fresh: +o.fresh || 0, now: o.now || "",
     dateFrom: o.dateFrom || "", dateTo: o.dateTo || "", dateKind: o.dateKind || "order" };   // v3.8: date filter (sheet script v25)
-  let r = await sheetCall("list", ask);
+  let r = await listInParts(ask);
   if (r.ok) return r;
   if (!/unknown action/i.test(r.error || "")) return r;
   log("Your sheet script is an older version - reading the rows 100 at a time (update the script for an instant start).", "warn");
@@ -665,7 +706,7 @@ function checkFinish() {
 async function sweep() {
   S.sweeping = true; S.swept = true; save(true);
   let r = null;
-  try { r = await sheetCall("list", { from: S.rng.from, to: S.rng.to, dir: S.rng.dir, skip: [], only: [], onlyBlank: true }); } catch {}
+  try { r = await listInParts({ from: S.rng.from, to: S.rng.to, dir: S.rng.dir, skip: [], only: [], onlyBlank: true }); } catch {}
   S.sweeping = false;
   if (!S.running) return;
   const again = [];
