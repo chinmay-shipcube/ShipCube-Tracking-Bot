@@ -166,7 +166,7 @@ function parkUsps(why) {
   save(true); checkFinish();
 }
 const RC_KEY = ("sctrk_rc" + SFX);     // this run's rows (for the final sweep) - kept apart, it's big and doesn't change
-const ready = chrome.storage.local.get([Q_KEY, RC_KEY]).then((r) => { S = Object.assign(fresh(), r[Q_KEY] || {}); S.runCode = r[RC_KEY] || null; S.writing = false; if (S.stopping) { S.stopping = false; S.running = false; S.paused = false; S.pausedBy = ""; S.note = "Stopped"; S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.inflight = {}; setTimeout(() => { try { closeWorkers(); } catch {} }, 1000); } if (S.buffer.length) flush(); })   // a Stop that was cut off (Chrome put the bot to sleep) is finished now - before, it blocked Stop / Start for good;
+const ready = chrome.storage.local.get([Q_KEY, RC_KEY]).then((r) => { S = Object.assign(fresh(), r[Q_KEY] || {}); S.runCode = r[RC_KEY] || null; S.writing = false; if (S.stopping) { S.stopping = false; S.running = false; S.paused = false; S.pausedBy = ""; S.note = "Stopped"; S.queue = []; S.pos = 0; S.uq = []; S.upos = 0; S.inflight = {}; setTimeout(() => { try { closeWorkers(); } catch {} }, 1000); } if (S.buffer.length) { if (S.buffer.length > WRITE_CHUNK) S.needFix = true; flush(); } })   // a Stop that was cut off (Chrome put the bot to sleep) is finished now - before, it blocked Stop / Start for good;
 let saveT = null, lastHeavy = 0;
 // The run's whole list (up to 100k+ rows) is big: writing it on every change keeps Chrome's disk and CPU busy.
 // Big runs save the list at most every 20 s (and always on Start / Pause / Stop); the small numbers for the panel are saved every time.
@@ -253,7 +253,7 @@ async function sheetCall(action, extra) {
   for (let i = 0; i < 8; i++) {
     r = await callSheet(S.req.url, body);
     if (r.ok || !(r.busy || /sheet is busy|lock|too many simultaneous|service invoked too many times/i.test(r.error || ""))) return r;
-    if (S.running) S.alert = "The sheet is busy (someone else is writing) - the bot waits its turn, nothing is lost.";
+    if (S.running) S.alert = "The sheet is busy (a write is still running - another PC, or this bot\u2019s previous write) - the bot waits its turn, nothing is lost.";
     await new Promise((res) => setTimeout(res, [3000, 5000, 8000, 10000, 15000, 20000, 25000, 30000][i]));
   }
   return r;
@@ -282,9 +282,119 @@ async function readRange(o) {
 // bot's background page - it then failed ("Network error: Failed to fetch") and was tried again and again, so the bot
 // stayed on "reading the rows…" for 10+ minutes.
 const LIST_PART = 20000, LIST_PAR = 3;
+// 4.1.1: FAST READ - the rows are downloaded straight from Google Sheets as CSV (like File > Download), in parts of
+// 50,000 rows, and filtered here exactly like the sheet script does. The script read 20,000 rows in ~2.5 min on a
+// 500,000-row sheet; the download takes seconds. If the download isn't possible (signed out, no access, a date the bot
+// can't read…), the bot reads through the sheet script as before.
+const CSV_PART = 50000, CSV_PAR = 3;
+function parseCsv(t) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n") { row.push(cell); rows.push(row); row = []; cell = ""; }
+    else if (ch !== "\r") cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+const colNumOf = (L) => String(L || "").toUpperCase().replace(/[^A-Z]/g, "").split("").reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+const colLetterOf = (n) => { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+// a date cell's TEXT -> 'yyyy-MM-dd' ('' = not a date), same rules as the sheet script's dayKey_
+function dayKeyText(v) {
+  const s = String(v == null ? "" : v).trim(); if (!s) return "";
+  const p2 = (n) => ("0" + n).slice(-2);
+  let m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+  if (m) return m[1] + "-" + p2(m[2]) + "-" + p2(m[3]);
+  m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/);
+  if (m) { let a = +m[1], b = +m[2], y = +m[3]; if (y < 100) y += 2000; const mon = a > 12 ? b : a, day = a > 12 ? a : b; if (mon < 1 || mon > 12 || day < 1 || day > 31) return ""; return y + "-" + p2(mon) + "-" + p2(day); }
+  m = s.match(/^(\d{1,2})[\s\-\/.,]+([A-Za-z]{3,})[\s\-\/.,]+(\d{2,4})/) || null;                       // 21-December-2026, 21 Dec 2026
+  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()]) { let y = +m[3]; if (y < 100) y += 2000; return y + "-" + p2(MONTHS[m[2].slice(0, 3).toLowerCase()]) + "-" + p2(+m[1]); }
+  m = s.match(/^([A-Za-z]{3,})[\s\-\/.,]+(\d{1,2})[\s\-\/.,]+(\d{2,4})/);                               // December 21, 2026
+  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()]) { let y = +m[3]; if (y < 100) y += 2000; return y + "-" + p2(MONTHS[m[1].slice(0, 3).toLowerCase()]) + "-" + p2(+m[2]); }
+  return "";
+}
+async function csvFetch(sheetId, gid, range) {
+  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/export?format=csv&gid=${encodeURIComponent(gid)}&range=${encodeURIComponent(range)}`;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(url, { credentials: "include", redirect: "follow" });
+      const ct = r.headers.get("content-type") || "";
+      if (r.ok && /csv|text\/plain|octet/i.test(ct)) return await r.text();
+      if (r.ok && /html/i.test(ct)) return null;                                 // a sign-in / no-access page: not possible here
+    } catch (e) {}
+    await new Promise((res) => setTimeout(res, [1500, 4000, 0][i]));
+  }
+  return null;
+}
+async function fastList(ask, p) {
+  const b = (S.req && S.req.base) || {};
+  if (!b.sheetId || b.gid === undefined || b.gid === null || b.gid === "") return null;
+  if (+ask.fresh > 0) return null;                                              // "skip rows checked in the last N hours" needs the exact times: the script does it
+  const cols = {}; Object.keys(p.columns || {}).forEach((f) => { const L = String(p.columns[f]).split("=")[0].trim(); if (/^[A-Z]+$/.test(L) && !/will be added/.test(p.columns[f])) cols[f] = colNumOf(L); });
+  if (!cols.tracking || !cols.status) return null;
+  const hasDate = !!(ask.dateFrom || ask.dateTo);
+  const dKind = ask.dateKind === "status" ? "date" : ask.dateKind === "checked" ? "checked" : "orderDate";
+  if (hasDate && !cols[dKind]) return null;                                     // the script gives the right message
+  const first = +p.firstRow, last = +p.lastRow;
+  const f0 = +ask.from || 0, t0 = +ask.to || 0;
+  const dir = f0 && t0 ? (f0 > t0 ? -1 : 1) : (+ask.dir === -1 ? -1 : 1);
+  const clamp = (r) => Math.max(first, Math.min(last, r));
+  const from = clamp(f0 || (dir > 0 ? first : last)), to = clamp(t0 || (dir > 0 ? last : first));
+  const lo = Math.min(from, to), hi = Math.max(from, to);
+  if ((to - from) * dir < 0) return null;
+  const need = [cols.tracking, cols.status, cols.carrier, hasDate ? cols[dKind] : 0].filter(Boolean);
+  const c1 = Math.min(...need), c2 = Math.max(...need);
+  const parts = []; for (let a = lo; a <= hi; a += CSV_PART) parts.push([a, Math.min(hi, a + CSV_PART - 1)]);
+  log(`Fast read: downloading rows ${lo}–${hi} (${parts.length} part${parts.length > 1 ? "s" : ""})…`, "muted");
+  const got = new Array(parts.length); let next = 0, bad = false;
+  await Promise.all(Array.from({ length: Math.min(CSV_PAR, parts.length) }, async () => {
+    while (!bad && next < parts.length) {
+      const k = next++, [a, z] = parts[k];
+      const t = await csvFetch(b.sheetId, b.gid, `${colLetterOf(c1)}${a}:${colLetterOf(c2)}${z}`);
+      if (t == null) { bad = true; return; }
+      got[k] = parseCsv(t);
+    }
+  }));
+  if (bad) return null;
+  const width = c2 - c1 + 1;
+  if (got.some((g) => g.some((row) => row.length > width && row.slice(width).some((x) => x !== "")))) return null;   // more columns than asked: not trusted
+  const grid = [].concat(...got);                                               // row lo + i
+  const at = (i, c) => { const r = grid[i]; return r ? String(r[c - c1] == null ? "" : r[c - c1]) : ""; };
+  // the dates must be readable, else the script decides (it reads the real date values)
+  const fD = String(ask.dateFrom || "").slice(0, 10), tD = String(ask.dateTo || "").slice(0, 10);
+  if (hasDate) {
+    let filled = 0, unread = 0;
+    for (let i = 0; i < grid.length; i += Math.max(1, Math.floor(grid.length / 3000))) { const v = at(i, cols[dKind]).trim(); if (!v) continue; filled++; if (!dayKeyText(v)) unread++; }
+    if (filled && unread / filled > 0.02) { log("Fast read: the date column's format can't be read here — reading through the sheet script instead.", "warn"); return null; }
+  }
+  const skip = (ask.skip || []).map((x) => String(x).toLowerCase().trim()).filter(String);
+  const only = (ask.only || []).map((x) => String(x).toLowerCase().trim()).filter(String);
+  const items = [], broken = [], invalid = []; let skipped = 0, skippedDate = 0;
+  for (let r = from; dir > 0 ? r <= to : r >= to; r += dir) {
+    const i = r - lo;
+    const tn = at(i, cols.tracking).replace(/\s+/g, "").trim();
+    if (!tn || !/\d/.test(tn)) continue;
+    if (/^\d+(\.\d+)?E\+\d+$/i.test(tn)) { broken.push(r); continue; }
+    if (!/^[A-Za-z0-9-]{5,50}$/.test(tn)) { invalid.push(r); continue; }
+    const st = at(i, cols.status), stl = st.toLowerCase().trim();
+    if (skip.indexOf(stl) !== -1) { skipped++; continue; }
+    if (only.length && only.indexOf(stl) === -1) continue;
+    if (ask.onlyBlank && st.trim() !== "") continue;
+    if (hasDate) { const k = dayKeyText(at(i, cols[dKind])); if (!(k && (!fD || k >= fD) && (!tD || k <= tD))) { skippedDate++; continue; } }
+    items.push({ row: r, tn, carrier: cols.carrier ? at(i, cols.carrier).trim() : "", status: st });
+  }
+  log(`Fast read ✓ ${(hi - lo + 1).toLocaleString()} rows read, ${items.length.toLocaleString()} to track.`, "ok");
+  return { ok: true, items, broken, invalid, skipped, skippedFresh: 0, skippedDate, from, to, dir, firstRow: first, lastRow: last, nextRow: to + dir, remaining: 0,
+    freshApplied: false, onlyApplied: true, blankApplied: true, dateApplied: true, freshNoColumn: false, done: !items.length, fast: true };
+}
 async function listInParts(ask) {
   const p = await sheetCall("ping", {});
   if (!p || !p.ok || !(+p.firstRow) || !(+p.lastRow)) return sheetCall("list", ask);         // can't tell the size: one request, as before
+  if (+p.lastRow - +p.firstRow > 3000) { try { const f = await fastList(ask, p); if (f) return f; } catch (e) { log("Fast read failed (" + e.message + ") — reading through the sheet script.", "warn"); } }
   const first = +p.firstRow, last = +p.lastRow;
   const f0 = +ask.from || 0, t0 = +ask.to || 0;
   const dir = f0 && t0 ? (f0 > t0 ? -1 : 1) : (+ask.dir === -1 ? -1 : 1);
@@ -407,14 +517,53 @@ function byCarrier(list) {
 }
 
 // ---------------- the writer: pastes results into the sheet in big blocks, one call at a time ----------------
+// 4.1.0: FIX ROW NUMBERS before writing. When rows of the sheet moved (sorted, inserted, old rows trimmed) the sheet script
+// searched the WHOLE tracking column for every write - on a 500,000-row sheet that ran past Google's time limit, the write
+// failed and was tried again and again, so thousands of results stayed "being written". Now the bot downloads the tracking
+// column (fast read) and puts the right row number on every waiting result itself; results whose number isn't in the sheet
+// any more are dropped (as the script did).
+async function fixRows() {
+  const b = (S.req && S.req.base) || {};
+  if (!b.sheetId || b.gid === undefined || b.gid === null || b.gid === "" || !S.buffer.length) return false;
+  const p = await sheetCall("ping", {});
+  if (!p || !p.ok || !p.columns || !p.columns.tracking) return false;
+  const L = String(p.columns.tracking).split("=")[0].trim(), first = +p.firstRow, last = +p.lastRow;
+  if (!/^[A-Z]+$/.test(L) || !(last >= first)) return false;
+  const parts = []; for (let a = first; a <= last; a += 100000) parts.push([a, Math.min(last, a + 99999)]);
+  const got = new Array(parts.length); let next = 0, bad = false;
+  await Promise.all(Array.from({ length: Math.min(3, parts.length) }, async () => {
+    while (!bad && next < parts.length) { const k = next++; const t = await csvFetch(b.sheetId, b.gid, `${L}${parts[k][0]}:${L}${parts[k][1]}`); if (t == null) { bad = true; return; } got[k] = parseCsv(t); }
+  }));
+  if (bad) return false;
+  if (got.some((g) => g.some((row) => row.length > 1 && row.slice(1).some((x) => x !== "")))) return false;   // more than the one column came back: not trusted
+  const at = new Map(), index = new Map(); let r = first;
+  got.forEach((g) => g.forEach((row) => { const k = String(row[0] || "").replace(/\s+/g, "").toUpperCase(); if (k) { at.set(r, k); (index.get(k) || index.set(k, []).get(k)).push(r); } r++; }));
+  const n = S.buffer.length, out = []; let moved = 0, missing = 0;
+  for (const it of S.buffer.slice(0, n)) {
+    const k = String(it.tn || "").replace(/\s+/g, "").toUpperCase();
+    if (!k || at.get(+it.row) === k) { out.push(it); continue; }
+    const rows = index.get(k);
+    if (!rows) { missing++; continue; }
+    moved++; rows.forEach((rr) => out.push(Object.assign({}, it, { row: rr })));
+  }
+  // safety: if many numbers "aren't in the sheet", the download is probably wrong (other tab, other account…): drop NOTHING
+  if (missing > 20 && missing > n * 0.05) { log(`Row check skipped: ${missing.toLocaleString()} of ${n.toLocaleString()} numbers weren't found in the downloaded column - writing them as they are.`, "warn"); return false; }
+  S.buffer = out.concat(S.buffer.slice(n));                                  // results that arrived meanwhile stay at the end
+  log(`Row check ✓ ${n.toLocaleString()} waiting result(s): ${moved ? `${moved.toLocaleString()} moved to their new row` : "all on their rows"}${missing ? `, ${missing.toLocaleString()} not in the sheet any more (dropped)` : ""}.`, moved || missing ? "warn" : "ok");
+  return true;
+}
 async function flush() {
   if (!S || S.writing || !S.buffer.length || !S.req) return;
   S.writing = true; save();
+  if (S.needFix) { S.needFix = false; try { await fixRows(); } catch (e) { log("Row check failed (" + e.message + ") - writing anyway.", "warn"); } if (!S.buffer.length) { S.writing = false; save(); checkFinish(); return; } }
   if (S.buffer.length > WRITE_CHUNK) S.buffer.sort((a, b) => a.row - b.row);      // rows that are close together go in one write (much quicker for the sheet)
-  const chunk = S.buffer.slice(0, WRITE_CHUNK);
+  const size = Math.max(25, Math.min(WRITE_CHUNK, S.wchunk || WRITE_CHUNK));        // smaller writes after a failure
+  const chunk = S.buffer.slice(0, size);
   const r = await sheetCall("update", { items: chunk, history: !!(S.nonstop || S.hist) });      // Status History: always in 24/7, in Normal mode when "Write status history" is ticked
   if (r.ok) {
     S.buffer.splice(0, chunk.length);
+    S.wfails = 0; S.wchunk = Math.min(WRITE_CHUNK, (S.wchunk || WRITE_CHUNK) * 2);
+    if (r.moved > 0 && S.buffer.length > 50) S.needFix = true;              // rows have moved: fix the rest before the next write
     S.written += r.written || 0;
     if ((S.nonstop || S.hist) && !S.histWarned) {      // the Status History must really arrive - say it when it can't
       if (!(+r.v >= 28)) { S.histWarned = 1; log(`⚠ The LIVE sheet script is ${r.v ? "v" + r.v : "an old version"} - v28 is needed, or the Status History column can stay empty. Paste Tracking_Sheet_Script.gs.txt into the script project of THIS link and deploy a new version there (Manage deployments > ✏): …${String((S.req || {}).url || "").replace(/\/exec.*$/, "").replace(/^.*\/s\//, "").slice(0, 16)}…`, "bad"); }
@@ -427,6 +576,8 @@ async function flush() {
     if (S.db && S.dbLeft.length) await dbFlush();
   } else {
     S.writing = false;
+    S.wfails = (S.wfails || 0) + 1; S.wchunk = Math.max(25, Math.floor(size / 2));
+    if (S.wfails === 1 || S.wfails % 5 === 0) S.needFix = true;              // rows may have moved: check them before the next try
     S.alert = "Can't write to the sheet right now - retrying: " + r.error;
     log("Sheet: " + r.error + " - retrying in 10 s (nothing is lost).", "bad");
     save();
@@ -1239,6 +1390,10 @@ async function startRun(m, sender) {
       else if (!app) log(`↻ New range: ${S.rangeText} - reading the rows (the tabs keep working)…`);
     } else {
     S = fresh(); S.winId = old.winId || null;      // keep using the bot's window
+    if (old.buffer && old.buffer.length) {          // 4.1.0: results of the last run not written yet are KEPT (before, a new ▶ Start threw them away)
+      S.buffer = old.buffer; S.writing = !!old.writing; S.needFix = old.buffer.length > WRITE_CHUNK; S.wchunk = old.wchunk; S.wfails = old.wfails;
+      log(`${old.buffer.length.toLocaleString()} result(s) of the last run are still being written to the sheet - kept.`, "muted");
+    }
     S.req = m.req; S.mode = m.mode; S.db = !!(m.db && await dbCfg()); S.tabs = m.mode === "manual" ? 1 : Math.max(1, Math.min(MAX_TABS, +m.tabs || 2)); S.tabsWanted = S.tabs;   // the speed you chose - a small first part may open fewer tabs, later parts / rounds open the rest
     S.gentle = m.gentle !== false; S.active = S.tabs; S.light = true; S.ownWindow = m.ownWindow !== false;
     if (m.fresh > 0) S.req = Object.assign({}, S.req, { base: Object.assign({}, S.req.base, { ensureChecked: true }) });
