@@ -96,6 +96,12 @@ function checkProblem(w) {
 }
 // rows that were Delivered in the sheet are never set back to an earlier status (a flaky page can't undo a delivery)
 // every write goes through here: count the rows whose status CHANGED in this run (old status in the sheet -> a different new one)
+// 4.0.6: "Changed statuses" in the panel: how many rows went from which status to which
+function chgAdd(from, to) {
+  const nice = (s) => { s = String(s || "").trim(); if (/^awaiting processing$/i.test(s)) s = "Awaiting status"; return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(); };
+  const k = nice(from) + " → " + nice(to);
+  S.totals.chg = S.totals.chg || {}; S.totals.chg[k] = (S.totals.chg[k] || 0) + 1;
+}
 function guard(writes) {
   const out = guard0(writes);
   if (S.runCode && S.totals) out.forEach((w) => {
@@ -103,7 +109,7 @@ function guard(writes) {
     const c = S.runCode[w.row], old = c ? c[6] : undefined; if (old) w.old = c[7] || old;      // (the sheet script writes the Status History from it)
     const nw = String(w.st || w.status || "").toLowerCase().trim();
     const same = /^awaiting (status|processing)$/.test(old || "") && nw === "awaiting status";      // only the new name of the same status - not a change
-    if (old && nw && nw !== old && !same) { S.totals.changed = (S.totals.changed || 0) + 1; if (S.totals.changed <= 3) log(`Changed (example): row ${w.row} “${old}” → “${nw}”.`); }
+    if (old && nw && nw !== old && !same) { S.totals.changed = (S.totals.changed || 0) + 1; chgAdd(c[7] || old, w.st || w.status); if (S.totals.changed <= 3) log(`Changed (example): row ${w.row} “${old}” → “${nw}”.`); }
     else if (!c) { S.noOldSt = (S.noOldSt || 0) + 1; if (S.noOldSt === 1 || S.noOldSt % 500 === 0) log(`(check) ${S.noOldSt} written row(s) have no record of their old status in this run - they can't be counted as changed.`, "warn"); }
   });
   return out;
@@ -632,6 +638,7 @@ function checkFinish() {
   S.doneText = `Did ${T.checked} in ${dur} (${perMin}/min)`;
   if (!nsKeep()) notify(S.scheduled ? "Scheduled tracking run finished" : "ShipCube Tracking Bot - run finished",
     `${S.sheetName ? S.sheetName + " · " : ""}Did ${T.checked} in ${dur} · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found · ${T.changed || 0} changed${probs.length ? ` · ${probs.length} problem shipment(s)` : ""}${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}`);
+  { const cg = Object.entries(T.chg || {}).sort((x, y) => y[1] - x[1]); if (cg.length) log(`Changed statuses: ${cg.map(([k, v]) => `${k} ${v}`).join(" · ")}`, "ok"); }
   log(`✓ Finished - did ${T.checked} tracking numbers in ${dur} (${perMin} per minute) · ${T.delivered} delivered · ${T.notDelivered} on the way · ${T.notFound} not found · ${T.changed || 0} status changed${S.gaveUp.length ? ` · ${S.gaveUp.length} without a status` : ""}${S.othersDid ? ` · ${S.othersDid} already done by another PC` : ""}.`, "ok");
   if (nsKeep() && !S.stopping) {        // 24/7: the tabs stay open, the next round starts by itself
     S.nsBetween = true; S.finishing = false; S.nsEndChecked = 0; S.nsBetweenAt = Date.now(); S.nsNextAt = Date.now() + Math.max(0, +S.nsBreak || 0) * 60000;   // the break you chose (0 = next round straight away)

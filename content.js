@@ -1115,7 +1115,9 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     $('[data-a="sNF"]').textContent = t.notFound || 0;
     $('[data-a="sChg"]').textContent = t.changed || 0;
     { const by = Object.entries(t.by || {}).sort((a, b) => b[1] - a[1]);
-      $('[data-a="stbreak"]').innerHTML = by.length ? `<div class="fl">Statuses found in this run</div>` + by.map(([k, v]) => `<span class="chip ${stCls(k)}">${esc(k)} <b>${v}</b></span>`).join("") : ""; }
+      $('[data-a="stbreak"]').innerHTML = by.length ? `<div class="fl">Statuses found in this run</div>` + by.map(([k, v]) => `<span class="chip ${stCls(k)}">${esc(k)} <b>${v}</b></span>`).join("") : "";
+      const cg = Object.entries(t.chg || {}).sort((a, b) => b[1] - a[1]);      // 4.0.6: from which status to which (the same rows as the Changed box)
+      $('[data-a="stbreak"]').innerHTML += cg.length ? `<div class="fl" style="margin-top:6px" title="Rows whose status is different from what the sheet said before">Changed statuses</div>` + cg.map(([k, v]) => `<span class="chip ${stCls(k.split(" → ")[1])}">${esc(k)} <b>${v}</b></span>`).join("") : ""; }
     // ---- two bots: each page shows only its own settings ----
     { const hide = (q) => { const e = panel.querySelector(q); if (e) e.style.display = "none"; };
       const hideLbl = (q) => { const e = panel.querySelector(q); if (e && e.closest("label")) e.closest("label").style.display = "none"; };
