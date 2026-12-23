@@ -371,11 +371,11 @@ async function flush() {
   S.writing = true; save();
   if (S.buffer.length > WRITE_CHUNK) S.buffer.sort((a, b) => a.row - b.row);      // rows that are close together go in one write (much quicker for the sheet)
   const chunk = S.buffer.slice(0, WRITE_CHUNK);
-  const r = await sheetCall("update", { items: chunk, history: !!S.nonstop });      // Status History is written in 24/7 mode only
+  const r = await sheetCall("update", { items: chunk, history: !!(S.nonstop || S.hist) });      // Status History: always in 24/7, in Normal mode when "Write status history" is ticked
   if (r.ok) {
     S.buffer.splice(0, chunk.length);
     S.written += r.written || 0;
-    if (S.nonstop && !S.histWarned) {      // the Status History must really arrive - say it when it can't
+    if ((S.nonstop || S.hist) && !S.histWarned) {      // the Status History must really arrive - say it when it can't
       if (!(+r.v >= 28)) { S.histWarned = 1; log(`⚠ The LIVE sheet script is ${r.v ? "v" + r.v : "an old version"} - v28 is needed, or the Status History column can stay empty. Paste Tracking_Sheet_Script.gs.txt into the script project of THIS link and deploy a new version there (Manage deployments > ✏): …${String((S.req || {}).url || "").replace(/\/exec.*$/, "").replace(/^.*\/s\//, "").slice(0, 16)}…`, "bad"); }
       else if (r.histErr) { S.histWarned = 1; log("Status History couldn't be written: " + r.histErr, "bad"); }
     }
@@ -816,7 +816,8 @@ async function replaceWorker(w, home) {
     const nid = await newTab(home);
     delete S.workers[tid]; S.workers[nid] = w; lightAll();
     chrome.tabs.update(nid, S.ownWindow !== false ? { autoDiscardable: false, active: true } : { autoDiscardable: false }).catch(() => {});   // in the bot's own window: the fresh tab is the one shown
-    chrome.tabs.remove(+tid).catch(() => {});
+    const gone = async () => { try { await chrome.tabs.remove(+tid); } catch {} return !(await chrome.tabs.get(+tid).catch(() => null)); };
+    if (!(await gone())) setTimeout(gone, 3000);           // the old tab must really be gone (a hung page can ignore the first close)
     save(); setTimeout(() => kick(nid), 4000);
   } catch (e) { log(`Couldn't open a fresh tab for tab ${w}: ${e.message}`, "bad"); }
 }
@@ -1119,6 +1120,20 @@ async function tabJanitor() {
     if (gone.length || kill.length) { gone.forEach((id) => delete botTabs[id]); chrome.storage.local.set({ [BT_KEY]: botTabs }).catch(() => {}); }
   } catch {} finally { janitoring = false; }
 }
+// 4.0.8: tabs the bot opened earlier that no longer belong to this run (after a reload of the extension, a restart ...) are closed at once, not minutes later
+async function closeOldBotTabs() {
+  const keep = new Set(Object.keys(S.workers || {}).map(Number)); if (S.winBlank) keep.add(S.winBlank);
+  const old = Object.keys(botTabs).map(Number).filter((id) => !keep.has(id));
+  let n = 0;
+  for (const id of old) {
+    const t = await chrome.tabs.get(id).catch(() => null), u = t ? String(t.url || t.pendingUrl || "") : "";
+    delete botTabs[id];
+    if (!t || (u && !/^(about:blank|chrome:\/\/newtab|https:\/\/([^/]*\.)?(track123\.com|usps\.com|aftership\.com|17track\.net)\/)/i.test(u))) continue;      // gone, or you use that tab for something else now
+    try { await chrome.tabs.remove(id); n++; } catch {}
+  }
+  if (old.length) chrome.storage.local.set({ [BT_KEY]: botTabs }).catch(() => {});
+  if (n) log(`Closed ${n} leftover bot tab${n > 1 ? "s" : ""} from before.`);
+}
 async function openWorkers(n, selfTab) {
   const winId = await botWindow();
   // only tabs in the bot's window are reused - never a Track123/USPS tab someone is working in
@@ -1155,6 +1170,7 @@ async function openWorkers(n, selfTab) {
   });
   save(true);
   lightAll();
+  await closeOldBotTabs();
   await closeStrays(winId);          // leftover Track123/usps.com tabs from an earlier run (crash, restart…) are closed
   uids.slice(1).forEach((id, i) => { S.rest[S.workers[id]] = Date.now() + 6000 * (i + 1); });   // USPS tabs start a few seconds apart
   ids.concat(uids).forEach((id) => kick(id));
@@ -1188,7 +1204,7 @@ async function startRun(m, sender) {
     S.sheetName = m.sheetName || ""; S.sheetId = m.sheetId || ""; S.rangeText = m.rangeText || "";
     S.running = true; S.startedAt = Date.now(); S.note = "";
     S.timed = !!m.timed; S.timedStart = Date.now(); S.timedMaxMs = Math.max(0, +m.timedMaxH || 0) * 3600000;
-    S.nonstop = !!m.nonstop; S.nsBreak = Math.max(0, +m.nsBreak || 0); S.uspsOff = !!m.uspsOff; S.q17 = []; S.q17pos = 0; S.nsRoundNo = 1; S.nsBetween = false; S.nsChecked = Date.now();
+    S.nonstop = !!m.nonstop; S.hist = !!m.hist; S.nsBreak = Math.max(0, +m.nsBreak || 0); S.uspsOff = !!m.uspsOff; S.q17 = []; S.q17pos = 0; S.nsRoundNo = 1; S.nsBetween = false; S.nsChecked = Date.now();
     if (S.nonstop) { chrome.storage.local.set({ [NS_KEY]: Object.assign({}, m, { type: "startRun", resume: false, selfTab: null }) }).catch(() => {}); arSet({ want: true, since: 0 }); } else arSet({ want: false });
     S.lastProgress = Date.now();
     S.onlyKind = m.onlyBNF ? "bnf" : m.onlyNF ? "nf" : m.onlyBlank ? "blank" : ""; S.othersDid = 0; S.noRowsAction = 0; S.stopping = false;
@@ -1444,6 +1460,7 @@ async function startRun(m, sender) {
     if (m.req) S.req = Object.assign({}, m.req, { base: Object.assign({}, m.req.base, { ensureChecked: !!(S.req && S.req.base && S.req.base.ensureChecked) }) });
     S.gentle = m.gentle !== false; S.active = S.tabs; S.cool = { until: 0, level: 0, clean: 0 }; S.rest = {}; S.light = true; S.ownWindow = m.ownWindow !== false;
     S.uactive = S.utabs || 1; S.ucool = 0; S.usince = 0; S.ucap = S.utabs || 1; S.ublank = 0; S.ublocks = 0; S.ufresh = 0; S.udenied = 0; S.ustop = "";
+    if (m.hist !== undefined) S.hist = !!m.hist;       // Continue: the box as it is now
     setUspsPace(m.uspsPace || S.upace);
     if (m.uspsBudget !== undefined && m.uspsBudget !== "") S.ubudget = Math.max(0, +m.uspsBudget || 0);
     log(`▶ Continuing - ${qLeft()} numbers left, ${S.tabs} tab${S.tabs > 1 ? "s" : ""}.`);

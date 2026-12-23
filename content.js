@@ -43,7 +43,7 @@
     sheets: [{ name: "Sheet 1", link: "", url: "" }, { name: "Sheet 2", link: "", url: "" }], sheetSel: "page",
     skip: "Delivered", lightPages: true, savedAt: 0,
     mode: "auto", tabs: 2, from: "", to: "", reverse: false, onlyNF: false, onlyBlank: false, onlyBNF: false,
-    useCarrier: true, ownWindow: true, carrierFirst: false, uspsSite: true, uspsTabs: 1, uspsBudget: 3000, uspsPace: "slow", gentle: true, skipFresh: false, freshHours: 12,
+    useCarrier: true, ownWindow: true, carrierFirst: false, histNormal: false, uspsSite: true, uspsTabs: 1, uspsBudget: 3000, uspsPace: "slow", gentle: true, skipFresh: false, freshHours: 12,
     // only the exceptions - every other carrier name is matched to Track123's own carrier list automatically
     carrierMap: "dhl ecommerce = dhlglobalmail\ndhl express = dhl\ndhl = dhlglobalmail\nother = auto",
     // Carrier guess from the tracking-number prefix (used when the Carrier column is empty / missing). "prefix = Track123 code" per line.
@@ -622,6 +622,7 @@
         <div class="sec opt">
         <label style="margin-top:3px;font-size:12px" title="The bot's Track123 / USPS tabs open in a separate Chrome window, so you can keep working in yours (other sheets, your own Track123 tabs). Minimise it if you like - just don't close it while the bot runs."><input type="checkbox" data-a="ownwin"> Bot tabs in their own window (keep working in yours)</label>
         <label style="margin-top:3px;font-size:12px" title="Off (fast): every number is auto-detected in row order; the ones Track123 can't find are checked again with the carrier from your Carrier column at the end. On: the sheet is done carrier by carrier, each with its carrier chosen (slower)."><input type="checkbox" data-a="cfirst"> Several carriers: choose the carrier first (slower)</label>
+        <label data-a="histrow" style="margin-top:3px;font-size:12px" title="Normal mode: also write every status change into the Status History column, with the time. Off: Normal runs leave that column alone. 24/7 always writes it."><input type="checkbox" data-a="histn"> Write status history</label>
         </div>
         <div class="sec" data-a="filtsec"><div class="sec-t">🔎 Which rows to check</div>
           <div data-a="whatrow" style="margin-bottom:8px"><div class="fl">Run</div>
@@ -767,6 +768,7 @@
     $('[data-a="tmoff"]').onclick = async () => { await bg({ type: "timerOff" }); log("⏱ Timer is off.", "ok"); };
     const stSave = async () => { cfg.stSel = [...panel.querySelectorAll("[data-st]")].filter((x) => x.checked).map((x) => x.dataset.st); stSync(); await saveCfg(); render(); };
     panel.querySelectorAll("[data-st]").forEach((x) => { x.onchange = stSave; });
+    $('[data-a="histn"]').onchange = async (e) => { cfg.histNormal = e.target.checked; await saveCfg(); render(); };
     const carSave = async (list) => { cfg.carSel = list.length === CAR_OPTS.length ? [] : list; await saveCfg(); if (!job.running) await bg({ type: "resetRun" }); render(); if (typeof paintCounts === "function") paintCounts(); };
     panel.querySelectorAll("[data-car]").forEach((x) => { x.onchange = () => carSave([...panel.querySelectorAll("[data-car]")].filter((y) => y.checked).map((y) => y.dataset.car)); });
     panel.querySelector("[data-carall]").onchange = () => carSave([]);       // All = no carrier filter
@@ -1028,6 +1030,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     { const sc = $('[data-a="sChg"]').parentElement; sc.style.display = ""; sc.parentElement.style.gridTemplateColumns = "repeat(5,1fr)"; }   // 4.0.5: "Changed" shows in Normal and 24/7
     { const sel = stSel(); panel.querySelectorAll("[data-st]").forEach((x) => { x.checked = sel.includes(x.dataset.st); x.disabled = run; }); $('[data-a="nstclr"]').disabled = run;
       const n = stNames(); $('[data-a="nsts"]').textContent = n.length ? (n.length > 2 ? `${n.length} statuses chosen` : n.join(", ")) : "All statuses (except Delivered)"; }
+    { const h = $('[data-a="histn"]'); h.checked = !!cfg.histNormal; h.disabled = run; $('[data-a="histrow"]').style.display = cfg.nonstop ? "none" : ""; }
     { const cs = carSel(), al = panel.querySelector("[data-carall]"), n = carNames(); panel.querySelectorAll("[data-car]").forEach((x) => { x.checked = cs.includes(x.dataset.car); x.disabled = run; });
       al.checked = !cs.length; al.disabled = run; $('[data-a="carn"]').textContent = n.length ? n.join(", ") : "All carriers"; $('[data-a="carsec"]').style.display = BOTID === "u" ? "none" : ""; }
     { $('[data-a="dkind"]').value = cfg.dateKind || ""; $('[data-a="dfrom"]').value = cfg.dateFrom || ""; $('[data-a="dto"]').value = cfg.dateTo || "";
@@ -1184,6 +1187,7 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
       useCarrier: cfg.useCarrier !== false, carrierFirst: !!cfg.carrierFirst, uspsSite: cfg.sites === "usps" || (cfg.useCarrier !== false && uspsMode() !== "t123"), uspsMode: uspsMode(), uspsTabs: ({ normal: 4, slow: 2, steady: 1 })[cfg.uspsPace || "slow"] || 2, uspsBudget: cfg.uspsBudget === undefined ? 3000 : cfg.uspsBudget, uspsPace: cfg.uspsPace || "slow", sites: cfg.useCarrier === false && cfg.sites !== "usps" ? "" : cfg.sites || "", couriers, gentle: cfg.gentle !== false, light: true, ownWindow: cfg.ownWindow !== false, fresh: 0, now: now(),
       from: cfg.from, to: cfg.to, dir: isReverse() ? -1 : 1, skip, sheetName: c.sheetName, sheetId: c.sheetId, rangeText: describeRange(),
       selfTab: SITE === "track" ? myTab : null };
+    msg.hist = !!cfg.histNormal;         // 4.0.7: Normal mode writes the Status History only when the box is ticked (24/7 always does)
     msg.cars = carSel();         // 4.0.4: carrier filter
     msg.stSet = stSetArr();      // empty Status + some statuses together: the bot picks them out
     Object.assign(msg, dateArgs());       // v3.8: date filter (sheet script v25)
@@ -1989,9 +1993,11 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     if (cfg.pair && !cfg.tabsSet) { cfg.tabs = 2; cfg.tabsSet = true; await store.set(CFG_KEY, cfg); }   // the old 2× box
     job = await store.get(JOB_KEY, {});
     logLines = await store.get(LOG_KEY, []);
-    const me = await bg({ type: "whoami" });
+    // 4.0.8: the side panel is drawn straight away. It used to wait for the background's answer first - when that was busy or restarting, the panel stayed white
+    const me = SITE === "side" ? {} : await bg({ type: "whoami" });
     myTab = me.tabId || null; WORKER = me.worker || null;
     if (WORKS) buildChip(); else buildPanel();
+    { const ld = document.getElementById("sctrk-load"); if (ld) ld.remove(); }
     if (SITE === "sheet" && (await store.get(UI_KEY, {}))["min_" + SITE]) panel.classList.add("min");
     if (SITE === "side") {      // follow the tab that is open next to the side panel
       const upd = async () => { try { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); sideTab = { url: (t && t.url) || "", title: (t && t.title) || "" }; } catch {} render(); };
@@ -2027,5 +2033,9 @@ $('[data-a="cfirst"]').checked = !!cfg.carrierFirst;
     if (ask || !WORKER) { const me = await bg({ type: "whoami" }); WORKER = me.worker || null; }
     if (WORKER && job.running) engine();
   }
-  boot();
+  boot().catch((e) => {      // never a white panel: say what went wrong
+    const ld = document.getElementById("sctrk-load"); if (!ld) return;
+    ld.textContent = "The bot panel couldn't open: " + (e && e.message ? e.message : e) + ". Open chrome://extensions, press ↻ on ShipCube Tracking Bot, then open the panel again.";
+  });
+  if (SITE === "side") setTimeout(() => { const ld = document.getElementById("sctrk-load"); if (ld && /^Opening/.test(ld.textContent)) ld.textContent = "Still opening… If this stays, close the panel and open it again. If it is still like this, open chrome://extensions and press ↻ on ShipCube Tracking Bot."; }, 8000);
 })();
